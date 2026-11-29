@@ -816,18 +816,18 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
 function pdfMonth() {
   const t = sum(byMonth(Y, M)), ps = paySummary(Y), pi = payInfo(Y, M), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
   const lines = dayLines(pre, x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x))], o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté']);
+
   pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`, ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)'],
     [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
-      ['Jours travaillés', String(t.d || '-')],
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
       ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
-      [`Reste à encaisser (année ${Y})`, money(ps.due)],
-      [`Mois payés (${Y})`, listMois(ps.paid)],
-      [`Mois non payés (${Y})`, listMois(ps.unpaid)]],
-    new Set(lines.map((x, i) => x.off ? i : -1))).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
+      [`Mois payés (${Y})`, listMois(ps.paid)]
+    ],
+    new Set(lines.map((x, i) => x.off ? i : -1))
+  ).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
 }
 function pdfYear() {
   const t = monthTotals(Y), tot = sum(mine().filter(x => yearOf(x) === Y)), ps = paySummary(Y), stY = offStat(offsIn(String(Y)));
