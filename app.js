@@ -787,7 +787,7 @@ function paySummary(y) {
   return { paid, unpaid, enc: MOIS.reduce((a, _, m) => a + paidOf(y, m), 0), due: due(y) };
 }
 const listMois = l => l.length ? l.map(m => MOIS[m]).join(', ') : 'Aucun';
-function pdfDoc(title, period, head, body, summary, grey, extra) {
+function pdfDoc(title, period, head, body, summary, grey, extra, hors) {
   const { jsPDF } = window.jspdf, p = new jsPDF(), navy = () => p.setTextColor(30, 42, 82), sc = sch();
   let tx = 14;
   if (sc.logo) { // logo de l'école, ratio conservé (18 mm de haut, 40 mm de large au maximum)
@@ -804,7 +804,20 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
   }
   p.autoTable({
     startY: y, head: [head], body, headStyles: { fillColor: [30, 42, 82] }, alternateRowStyles: { fillColor: [241, 245, 251] },
-    didParseCell: grey ? d => { if (d.section === 'body' && grey.has(d.row.index)) { d.cell.styles.textColor = [130, 138, 160]; d.cell.styles.fontStyle = 'italic'; } } : undefined // jours non comptés en gris
+    didParseCell: d => {
+      if (d.section !== 'body') return;
+      // jours non comptés (férié / vacances / absence) : gris italique
+      if (grey && grey.has(d.row.index)) {
+        d.cell.styles.textColor = [130, 138, 160];
+        d.cell.styles.fontStyle = 'italic';
+      }
+      // jours travaillés hors emploi du temps : fond orange clair + texte orange foncé + gras
+      if (hors && hors.has(d.row.index)) {
+        d.cell.styles.fillColor = [255, 236, 205];   // fond orange très clair
+        d.cell.styles.textColor = [160, 90, 0];      // texte orange foncé
+        d.cell.styles.fontStyle = 'bold';
+      }
+    }
   });
   if (extra && extra.body.length) {
     let y2 = p.lastAutoTable.finalY + 9; if (y2 > 262) { p.addPage(); y2 = 20; }
@@ -815,17 +828,49 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
 }
 function pdfMonth() {
   const t = sum(byMonth(Y, M)), ps = paySummary(Y), pi = payInfo(Y, M), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
-  const lines = dayLines(pre, x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x))], o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté']);
+
+  // jours travaillés du mois, triés par date
+  const worked = mine().filter(x => x.date.startsWith(pre)).sort((a, b) => a.date.localeCompare(b.date));
+  // jours off (férié / vacances / absence) du mois, triés par date
+  const offs = offsIn(pre);
+
+  // fusion chronologique des deux listes
+  const merged = [
+    ...worked.map(s => ({ d: s.date, s })),
+    ...offs.map(o => ({ d: o.date, o }))
+  ].sort((a, b) => a.d.localeCompare(b.d));
+
+  const body = [], grey = new Set(), hors = new Set();
+
+  merged.forEach((x, i) => {
+    if (x.o) {
+      // jour non compté : gris / italique
+      body.push([x.o.date, wd(x.o.date), OFFLBL[x.o.type], '-', 'Non compté']);
+      grey.add(i);
+    } else {
+      const s = x.s;
+      const plan = planOf(s.date);                        // heures prévues par l'emploi du temps ce jour-là
+      const estHors = !plan || Math.abs(s.hours - plan) > 0.001; // pas prévu, ou heures différentes
+      body.push([s.date, wd(s.date), fmtH(s.hours), fmtP(s.rate), fmtP(inc(s))]);
+      if (estHors) hors.add(i);
+    }
+  });
+
+  body.push(['Total', '', fmtH(t.h), '', fmtP(t.i)]);
 
   pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`, ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)'],
-    [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
+    body,
+    [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
-      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))]
+      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
+      ['Jours hors emploi du temps', hors.size ? hors.size + ' jour(s) (fond orange)' : 'Aucun']
     ],
-    new Set(lines.map((x, i) => x.off ? i : -1))
+    grey,      // jours non comptés (gris)
+    null,      // pas de tableau extra
+    hors       // jours hors emploi du temps (orange) ← nouveau
   ).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
 }
 function pdfYear() {
