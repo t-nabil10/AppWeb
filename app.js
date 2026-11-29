@@ -116,7 +116,7 @@ function monthly() {
     const dt = iso(Y, M, d), s = mine().find(x => x.date === dt), w = wd(dt), o = offOf(dt), plan = planOf(dt);
     rows += `<tr class="${w === 'Dimanche' || w === 'Samedi' ? 'we' : ''}"><td>${pad(d)}</td><td>${w}</td>
       <td><input type="number" min="0" max="24" step="0.25" class="form-control form-control-sm w-auto" value="${s ? s.hours : ''}" placeholder="${plan || ''}" ${o ? 'disabled' : ''} onchange="setSession('${dt}',this.value)"></td>
-      <td><select class="form-select form-select-sm w-auto" onchange="setOff('${dt}',this.value)"><option value="">Travail</option><option value="ferie" ${o && o.type === 'ferie' ? 'selected' : ''}>Férié</option><option value="absent" ${o && o.type === 'absent' ? 'selected' : ''}>Absent</option></select></td>
+      <td><select class="form-select form-select-sm w-auto" onchange="setOff('${dt}',this.value)"><option value="">Travail</option><option value="ferie" ${o && o.type === 'ferie' ? 'selected' : ''}>Férié</option><option value="vacances" ${o && o.type === 'vacances' ? 'selected' : ''}>Vacances</option><option value="absent" ${o && o.type === 'absent' ? 'selected' : ''}>Absent</option></select></td>
       <td>${s ? fmt(s.rate) : '-'}</td><td>${s ? fmt(inc(s)) : '-'}</td></tr>`;
   }
   const pay = p && p.paid
@@ -175,7 +175,7 @@ function settings() {
     <div class="col-12 d-flex gap-2 flex-wrap"><button class="btn btn-tq" onclick="saveSet(false)">Enregistrer</button>
     <button class="btn btn-gold" onclick="saveSet(true)">Enregistrer et appliquer le taux aux séances passées</button>
     <button class="btn btn-outline-danger ms-auto" onclick="delSchool()">Supprimer cette école</button></div></div>
-    <small class="text-muted d-block mt-2">Quand vous changez le taux, l'application demande s'il s'applique aussi aux séances déjà saisies ou seulement aux nouvelles (l'historique garde alors son taux d'origine).</small></div>`;
+    <small class="text-muted d-block mt-2">Quand vous changez le taux, l'application demande s'il s'applique aussi aux séances déjà saisies ou seulement aux nouvelles (l'historique garde alors son taux d'origine).</small></div>${vacancesCard()}`;
 }
 // Question posée quand le taux change alors que des séances existent déjà : nouvelles seulement / aussi les anciennes / annuler
 function askRate(oldR, newR, n) {
@@ -279,7 +279,7 @@ function mergeData(d) {
     diff.forEach(([c, s]) => { c.hours = +s.hours; c.rate = +s.rate; c.notes = String(s.notes || ''); }); upd = diff.length;
   }
   (d.off || []).forEach(o => {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(o.date) && ['ferie', 'absent'].includes(o.type) && db.schools.some(x => x.id === o.school) &&
+    if (/^\d{4}-\d{2}-\d{2}$/.test(o.date) && ['ferie', 'absent', 'vacances'].includes(o.type) && db.schools.some(x => x.id === o.school) &&
         !db.off.some(x => x.school === o.school && x.date === o.date) && !db.sessions.some(x => x.school === o.school && x.date === o.date)) db.off.push({ school: o.school, date: o.date, type: o.type });
   });
   Object.entries(d.pay || {}).forEach(([k, p]) => { if (!db.pay[k] && p && p.paid) db.pay[k] = { paid: true, date: String(p.date || ''), amount: +p.amount || 0 }; });
@@ -376,9 +376,128 @@ function fillMonth() { // remplit uniquement les jours vides, sans écraser ni t
 }
 const askToday = dt => { const h = parseFloat(prompt("Nombre d'heures :")); if (h > 0) setSession(dt, h); };
 function clearDay(dt) { setOff(dt, ''); setSession(dt, 0); }
+
+/* ---------- Vacances / jours non travaillés : périodes et import CSV / Excel ---------- */
+const OFFLBL = { ferie: 'Férié', absent: 'Absent', vacances: 'Vacances' };
+const dow = d => new Date(d + 'T00:00:00').getDay();
+const dateRange = (a, b) => { const out = [], d = new Date(a + 'T00:00:00'), e = new Date(b + 'T00:00:00'); for (; d <= e; d.setDate(d.getDate() + 1)) out.push(iso(d.getFullYear(), d.getMonth(), d.getDate())); return out; };
+function contiguous(a, b) { // b suit a, éventuellement après un week-end
+  const d = new Date(a + 'T00:00:00');
+  for (;;) { d.setDate(d.getDate() + 1); const x = iso(d.getFullYear(), d.getMonth(), d.getDate()); if (x === b) return true; if (x > b || ![0, 6].includes(d.getDay())) return false; }
+}
+function offPeriods() { // jours off de l'école et de l'année affichées, regroupés en périodes
+  const l = db.off.filter(o => o.school === db.current && o.date.startsWith(Y + '-')).sort((a, b) => a.date.localeCompare(b.date)), out = [];
+  l.forEach(o => { const last = out[out.length - 1]; if (last && last.type === o.type && contiguous(last.to, o.date)) { last.to = o.date; last.n++; } else out.push({ type: o.type, from: o.date, to: o.date, n: 1 }); });
+  return out;
+}
+function applyOff(items, label, extra) { // items : [{school, date, type}]
+  const key = i => i.school + '|' + i.date, uniq = new Map(items.map(i => [key(i), i]));
+  if (!uniq.size) return toast('Aucun jour à enregistrer'), false;
+  const clash = [...uniq.values()].filter(i => db.sessions.some(x => x.school === i.school && x.date === i.date)).length;
+  if (!confirm(`${uniq.size} jour(s) : ${label}.` + (clash ? `\n${clash} séance(s) déjà saisie(s) ces jours-là seront supprimées.` : '') + (extra ? '\n' + extra : '') + '\n\nContinuer ?')) return false;
+  db.off = db.off.filter(o => !uniq.has(key(o)));
+  db.sessions = db.sessions.filter(x => !uniq.has(key(x)));
+  uniq.forEach(i => db.off.push({ school: i.school, date: i.date, type: i.type }));
+  save(); render(); toast(uniq.size + ' jour(s) enregistré(s)'); return true;
+}
+function addPeriod() {
+  const a = $('#vf').value, b = $('#vt').value || a, type = $('#vtype').value, skip = $('#vwe').checked;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b) || b < a) return toast('Dates invalides');
+  const days = dateRange(a, b); if (days.length > 366) return toast('Période trop longue (366 jours maximum)');
+  applyOff(days.filter(d => !(skip && days.length > 1 && [0, 6].includes(dow(d)))).map(date => ({ school: db.current, date, type })), `${OFFLBL[type]} du ${frDate(a)} au ${frDate(b)}`);
+}
+function delPeriod(from, to, type) {
+  if (!confirm(`Supprimer cette période (${OFFLBL[type]}) ?`)) return;
+  db.off = db.off.filter(o => !(o.school === db.current && o.type === type && o.date >= from && o.date <= to));
+  save(); render();
+}
+// --- lecture des fichiers
+function parseCSV(text) {
+  text = text.replace(/^\uFEFF/, '');
+  const first = text.split(/\r?\n/, 1)[0] || '', cnt = c => first.split(c).length - 1;
+  const delim = [';', '\t', ','].map(c => [c, cnt(c)]).sort((a, b) => b[1] - a[1])[0][0], rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; rows.push(row); row = []; }
+    else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim() !== ''));
+}
+const validDay = (y, mo, d) => { const t = new Date(y, mo - 1, d); return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d ? iso(y, mo - 1, d) : null; };
+function toISODate(v) { // date Excel (numéro de série), texte AAAA-MM-JJ ou JJ/MM/AAAA
+  if (v instanceof Date) return iso(v.getFullYear(), v.getMonth(), v.getDate());
+  if (typeof v === 'number') { if (v < 20000 || v > 80000) return null; const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return iso(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
+  const t = String(v == null ? '' : v).trim(); let m;
+  if ((m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return validDay(+m[1], +m[2], +m[3]);
+  if ((m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/))) return validDay(+m[3] < 100 ? +m[3] + 2000 : +m[3], +m[2], +m[1]);
+  return null;
+}
+const normH = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+const normS = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function rowsToOff(rows, skipWe = true) { // -> { items, errors, lines }
+  const idx = { s: 0, e: 1, t: 2, c: 3 }, errors = [], items = []; let start = 0, lines = 0;
+  if (rows.length && !rows[0].some(c => toISODate(c))) { // 1re ligne = en-têtes
+    start = 1; const h = rows[0].map(normH), find = names => h.findIndex(x => names.includes(x));
+    idx.s = find(['debut', 'datedebut', 'datededebut', 'du', 'from', 'start', 'date']); idx.e = find(['fin', 'datefin', 'datedefin', 'au', 'to', 'end']);
+    idx.t = find(['type', 'statut', 'nature']); idx.c = find(['ecole', 'etablissement', 'school']);
+    if (idx.s < 0) return { items, errors: ['colonne « Début » introuvable'], lines };
+  }
+  rows.slice(start).forEach((r, i) => {
+    const n = i + start + 1, a = toISODate(r[idx.s]), eRaw = idx.e >= 0 ? r[idx.e] : '', b = String(eRaw == null ? '' : eRaw).trim() === '' ? a : toISODate(eRaw);
+    if (!a || !b || b < a) return errors.push(`ligne ${n} : dates invalides`);
+    const tr = idx.t >= 0 ? normH(r[idx.t]) : '', type = !tr || tr.includes('vac') || tr.includes('conge') ? 'vacances' : tr.includes('feri') ? 'ferie' : tr.includes('abs') ? 'absent' : null;
+    if (!type) return errors.push(`ligne ${n} : type inconnu « ${r[idx.t]} »`);
+    const sc = idx.c >= 0 ? normS(r[idx.c]) : '';
+    const schools = !sc ? [db.current] : ['toutes', 'tous', 'all', '*'].includes(sc) ? db.schools.map(x => x.id) : db.schools.filter(x => normS(x.name) === sc).map(x => x.id);
+    if (!schools.length) return errors.push(`ligne ${n} : école inconnue « ${r[idx.c]} »`);
+    const days = dateRange(a, b); if (days.length > 366) return errors.push(`ligne ${n} : période trop longue`);
+    lines++; days.filter(d => !(skipWe && days.length > 1 && [0, 6].includes(dow(d)))).forEach(date => schools.forEach(school => items.push({ school, date, type })));
+  });
+  return { items, errors, lines };
+}
+async function importOff(file) {
+  if (!file) return;
+  try {
+    let rows;
+    if (/\.(csv|txt)$/i.test(file.name)) {
+      const buf = await file.arrayBuffer(); let t = new TextDecoder('utf-8').decode(buf);
+      if (t.includes('\uFFFD')) t = new TextDecoder('windows-1252').decode(buf); // CSV Excel français
+      rows = parseCSV(t);
+    } else {
+      if (typeof XLSX === 'undefined') return toast('Lecteur Excel indisponible (hors ligne ?)');
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }).filter(r => r.some(x => String(x).trim() !== ''));
+    }
+    const { items, errors, lines } = rowsToOff(rows, $('#vwe') ? $('#vwe').checked : true);
+    if (!items.length) return toast(errors.length ? 'Import impossible : ' + errors[0] : 'Fichier vide');
+    applyOff(items, `${lines} ligne(s) importée(s) depuis ${file.name}`, errors.length ? `${errors.length} ligne(s) ignorée(s) : ${errors.slice(0, 3).join(' ; ')}` : '');
+  } catch (e) { console.warn(e); toast('Fichier illisible'); }
+}
+function modeleVacances() {
+  saveBlob(new Blob(['\uFEFF' + 'Début;Fin;Type;École\r\n2025-04-14;2025-04-25;Vacances;\r\n2025-05-01;;Férié;\r\n2025-06-19;2025-06-20;Absent;Toutes\r\n'], { type: 'text/csv;charset=utf-8' }), 'modele-vacances.csv');
+}
+function vacancesCard() {
+  const per = offPeriods(), badge = t => t === 'vacances' ? 'bg-info text-dark' : t === 'ferie' ? 'bg-secondary' : 'bg-warning text-dark';
+  const list = per.length ? `<ul class="list-unstyled mb-0 mt-3">${per.map(x => `<li class="d-flex align-items-center gap-2 py-1 border-top flex-wrap"><span class="badge ${badge(x.type)}">${OFFLBL[x.type]}</span><span>${x.from === x.to ? frDate(x.from) : frDate(x.from) + ' → ' + frDate(x.to)}</span><small class="text-muted">${x.n} jour(s)</small><button class="btn btn-sm btn-outline-danger ms-auto" onclick="delPeriod('${x.from}','${x.to}','${x.type}')"><i class="fa-solid fa-trash"></i></button></li>`).join('')}</ul>` : `<small class="text-muted d-block mt-3">Aucune période enregistrée pour ${Y}.</small>`;
+  return `<div class="cardx mt-3"><h6>Vacances et jours non travaillés — ${esc(sch().name)}</h6>
+    <small class="text-muted d-block mb-2">Ces jours ne sont pas comptés et « Remplir le mois » les saute.</small>
+    <div class="row g-2 align-items-end"><div class="col-6 col-md-3"><label>Type</label><select id="vtype" class="form-select"><option value="vacances">Vacances</option><option value="ferie">Férié</option><option value="absent">Absent</option></select></div>
+    <div class="col-6 col-md-3"><label>Du</label><input id="vf" type="date" class="form-control"></div>
+    <div class="col-6 col-md-3"><label>Au</label><input id="vt" type="date" class="form-control"></div>
+    <div class="col-6 col-md-3"><button class="btn btn-tq w-100" onclick="addPeriod()">Ajouter la période</button></div>
+    <div class="col-12"><label class="small"><input type="checkbox" id="vwe" checked> Ignorer le samedi et le dimanche</label></div></div>
+    <hr><div class="d-flex gap-2 flex-wrap align-items-center"><label class="btn btn-outline-secondary btn-sm m-0"><i class="fa-solid fa-file-import"></i> Importer CSV / Excel<input type="file" accept=".csv,.txt,.xlsx,.xls" hidden onchange="importOff(this.files[0]);this.value=''"></label>
+    <button class="btn btn-outline-secondary btn-sm" onclick="modeleVacances()"><i class="fa-solid fa-download"></i> Modèle CSV</button></div>
+    <small class="text-muted d-block mt-2">Colonnes : <b>Début</b>, <b>Fin</b> (facultative), <b>Type</b> (Vacances / Férié / Absent), <b>École</b> (facultative : vide = école sélectionnée, « Toutes » = toutes les écoles). Dates : AAAA-MM-JJ ou JJ/MM/AAAA.</small>${list}</div>`;
+}
+
 function todayCard() {
   const dt = iso(now.getFullYear(), now.getMonth(), now.getDate()), cs = mine().find(s => s.date === dt), o = offOf(dt), plan = planOf(dt);
-  const st = o ? (o.type === 'ferie' ? 'Férié' : 'Absent') : cs ? fmtH(cs.hours) + ' h — ' + fmt(inc(cs)) + ' DH' : 'Non renseigné';
+  const st = o ? (OFFLBL[o.type] || 'Absent') : cs ? fmtH(cs.hours) + ' h — ' + fmt(inc(cs)) + ' DH' : 'Non renseigné';
   const b = h => `<button class="btn btn-sm btn-tq" onclick="setSession('${dt}',${h})">${h} h</button>`;
   return `<div class="cardx mb-3"><div class="d-flex flex-wrap align-items-center gap-2"><div class="me-auto"><small class="text-muted">Aujourd'hui · ${wd(dt)} ${now.getDate()} ${MOIS[now.getMonth()]}</small><div class="fw-semibold">${st}</div></div>
     ${plan ? `<button class="btn btn-sm btn-gold" onclick="setSession('${dt}',${plan})">Emploi du temps (${fmtH(plan)} h)</button>` : ''}${b(2)}${b(4)}
@@ -442,7 +561,7 @@ function validRemote(k, v) {
   const date = /^\d{4}-\d{2}-\d{2}$/;
   if (k[0] === 'C') return k === 'C|' + v.id && typeof v.name === 'string';
   if (k[0] === 'S') return date.test(v.date) && k === 'S|' + v.school + '|' + v.date && v.hours > 0 && v.hours <= 24 && v.rate >= 0;
-  if (k[0] === 'O') return date.test(v.date) && k === 'O|' + v.school + '|' + v.date && (v.type === 'ferie' || v.type === 'absent');
+  if (k[0] === 'O') return date.test(v.date) && k === 'O|' + v.school + '|' + v.date && (v.type === 'ferie' || v.type === 'absent' || v.type === 'vacances');
   if (k[0] === 'P') return /^P\|.+\|\d{4}-\d{2}$/.test(k) && typeof v.paid === 'boolean';
   return false;
 }
