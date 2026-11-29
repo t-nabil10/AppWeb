@@ -815,17 +815,10 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
 }
 function pdfMonth() {
   const t = sum(byMonth(Y, M)), ps = paySummary(Y), pi = payInfo(Y, M), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
+  const lines = dayLines(pre, x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x))], o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté']);
 
-  const lines = dayLines(
-    pre,
-    x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x)), x.notes || '-'],
-    o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté', '-']
-  );
-
-  pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`,
-    ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)', 'Notes'],
-    [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i), '']],
-    [
+  pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`, ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)'],
+    [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Revenu du mois', money(t.i)],
