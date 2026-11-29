@@ -823,8 +823,7 @@ function pdfMonth() {
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
-      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
-      [`Mois payés (${Y})`, listMois(ps.paid)]
+      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))]
     ],
     new Set(lines.map((x, i) => x.off ? i : -1))
   ).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
