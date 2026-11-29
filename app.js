@@ -95,6 +95,7 @@ $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 function moveMonth(d) { M += d; if (M < 0) { M = 11; Y--; } if (M > 11) { M = 0; Y++; } render(); }
 
 /* ---------- Pages ---------- */
+const kpi2 = (l, v, d, c = '') => `<div class="col-6 col-lg-4"><div class="cardx kpi ${c}"><small>${l}</small><b>${v}</b><small>${d}</small></div></div>`;
 const kpi = (l, v, c = '') => `<div class="col-6 col-lg-4"><div class="cardx kpi ${c}"><small>${l}</small><b>${v}</b></div></div>`;
 const recentRows = l => l.map(s => `<tr><td>${s.date.split('-').reverse().join('/')}</td><td>${wd(s.date)}</td><td>${fmtH(s.hours)}</td><td>${fmt(inc(s))} DH</td></tr>`).join('');
 
@@ -104,7 +105,8 @@ function dashboard() {
   return `<h4 class="mb-3">Tableau de bord — ${Y}</h4>${todayCard()}<div class="row g-3 mb-3">
     ${kpi('Revenu du mois (' + MOIS[M] + ')', fmt(cur.i) + ' DH', 'tq')}${kpi('Heures du mois', fmtH(cur.h))}
     ${kpi('Moyenne d\'heures / jour', fmtH(cur.d ? cur.h / cur.d : 0))}${kpi('Jours travaillés', cur.d || '-')}
-    ${kpi('Revenu annuel', fmt(yr.i) + ' DH', 'gold')}${kpi('Reste à encaisser', fmt(due(Y)) + ' DH', 'tq')}</div>
+    ${kpi('Revenu annuel', fmt(yr.i) + ' DH', 'gold')}${kpi('Reste à encaisser', fmt(due(Y)) + ' DH', 'tq')}
+    ${offKpi('Jours non comptés (' + MOIS[M] + ')', Y + '-' + pad(M + 1))}${offKpi('Jours non comptés (' + Y + ')', String(Y))}</div>
     <div class="row g-3 mb-3"><div class="col-lg-6"><div class="cardx"><canvas id="c1"></canvas></div></div>
     <div class="col-lg-6"><div class="cardx"><canvas id="c2"></canvas></div></div></div>
     <div class="cardx"><h6>Séances récentes</h6><div class="table-responsive"><table class="table table-striped"><thead><tr><th>Date</th><th>Jour</th><th>Heures</th><th>Revenu</th></tr></thead><tbody>${recentRows(recent) || '<tr><td colspan="4" class="text-muted">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></div>`;
@@ -125,7 +127,7 @@ function monthly() {
   return `<div class="d-flex align-items-center gap-2 mb-3 flex-wrap"><button class="btn btn-light" onclick="moveMonth(-1)"><i class="fa-solid fa-chevron-left"></i></button>
     <h4 class="m-0">${MOIS[M]} ${Y}</h4><button class="btn btn-light" onclick="moveMonth(1)"><i class="fa-solid fa-chevron-right"></i></button>
     <div class="ms-auto d-flex gap-2 flex-wrap"><button class="btn btn-gold btn-sm" onclick="fillMonth()"><i class="fa-solid fa-wand-magic-sparkles"></i> Remplir le mois</button><button class="btn btn-tq btn-sm" onclick="xlsMonth()"><i class="fa-solid fa-file-excel"></i> Excel</button><button class="btn btn-outline-secondary btn-sm" onclick="pdfMonth()"><i class="fa-solid fa-file-pdf"></i> PDF</button></div></div>
-    <div class="row g-3 mb-3">${kpi('Heures totales', fmtH(t.h))}${kpi('Revenu mensuel', fmt(t.i) + ' DH', 'tq')}${kpi('Jours travaillés', t.d || '-')}${kpi('Revenu moyen / jour', fmt(t.d ? t.i / t.d : 0) + ' DH', 'gold')}</div>
+    <div class="row g-3 mb-3">${kpi('Heures totales', fmtH(t.h))}${kpi('Revenu mensuel', fmt(t.i) + ' DH', 'tq')}${kpi('Jours travaillés', t.d || '-')}${kpi('Revenu moyen / jour', fmt(t.d ? t.i / t.d : 0) + ' DH', 'gold')}${offKpi('Jours non comptés', Y + '-' + pad(M + 1))}</div>
     <div class="cardx mb-3 d-flex flex-wrap align-items-center gap-2"><b>Paiement de ${MOIS[M]}</b>${pay}</div>
     <div class="cardx"><div class="table-responsive"><table class="table table-striped align-middle"><thead><tr><th>N°</th><th>Jour</th><th>Heures</th><th>Statut</th><th>Taux (DH)</th><th>Revenu (DH)</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
@@ -154,10 +156,10 @@ function annual() {
   const hi = act.length ? act.reduce((a, b) => b.i > a.i ? b : a) : null, lo = act.length ? act.reduce((a, b) => b.i < a.i ? b : a) : null;
   return `<div class="d-flex align-items-center mb-3"><h4 class="m-0">Rapport annuel ${Y}</h4><div class="ms-auto d-flex gap-2"><button class="btn btn-tq btn-sm" onclick="xlsYear()"><i class="fa-solid fa-file-excel"></i> Excel</button><button class="btn btn-gold btn-sm" onclick="pdfYear()"><i class="fa-solid fa-file-pdf"></i> PDF</button></div></div>
     <div class="row g-3 mb-3">${kpi('Revenu annuel', fmt(tot.i) + ' DH', 'gold')}${kpi('Heures annuelles', fmtH(tot.h))}${kpi('Revenu mensuel moyen', fmt(act.length ? tot.i / act.length : 0) + ' DH')}
-    ${kpi('Meilleur mois', hi ? MOIS[hi.m] + ' (' + fmt(hi.i) + ')' : '-', 'tq')}${kpi('Mois le plus faible', lo ? MOIS[lo.m] + ' (' + fmt(lo.i) + ')' : '-')}${kpi('Reste à encaisser', fmt(due(Y)) + ' DH', 'gold')}</div>
+    ${kpi('Meilleur mois', hi ? MOIS[hi.m] + ' (' + fmt(hi.i) + ')' : '-', 'tq')}${kpi('Mois le plus faible', lo ? MOIS[lo.m] + ' (' + fmt(lo.i) + ')' : '-')}${kpi('Reste à encaisser', fmt(due(Y)) + ' DH', 'gold')}${offKpi('Jours non comptés (' + Y + ')', String(Y))}</div>
     <div class="cardx mb-3"><canvas id="c1"></canvas></div>
-    <div class="cardx"><div class="table-responsive"><table class="table table-striped"><thead><tr><th>Mois</th><th>Jours</th><th>Heures</th><th>Revenu (DH)</th><th>Paiement</th></tr></thead><tbody>${t.map((x, i) => `<tr><td>${MOIS[i]}</td><td>${x.d || '-'}</td><td>${fmtH(x.h)}</td><td>${fmt(x.i)}</td><td>${x.i ? (paidOf(Y, i) ? '<span class="badge bg-success">Payé</span>' : '<span class="badge bg-warning text-dark">Non payé</span>') : '-'}</td></tr>`).join('')}
-    <tr class="fw-bold"><td>Total</td><td>${tot.d || '-'}</td><td>${fmtH(tot.h)}</td><td>${fmt(tot.i)}</td><td>Reste : ${fmt(due(Y))}</td></tr></tbody></table></div></div>`;
+    <div class="cardx"><div class="table-responsive"><table class="table table-striped"><thead><tr><th>Mois</th><th>Jours</th><th>Heures</th><th>Revenu (DH)</th><th>Paiement</th><th>Non comptés</th></tr></thead><tbody>${t.map((x, i) => `<tr><td>${MOIS[i]}</td><td>${x.d || '-'}</td><td>${fmtH(x.h)}</td><td>${fmt(x.i)}</td><td>${x.i ? (paidOf(Y, i) ? '<span class="badge bg-success">Payé</span>' : '<span class="badge bg-warning text-dark">Non payé</span>') : '-'}</td><td>${offCell(Y + '-' + pad(i + 1))}</td></tr>`).join('')}
+    <tr class="fw-bold"><td>Total</td><td>${tot.d || '-'}</td><td>${fmtH(tot.h)}</td><td>${fmt(tot.i)}</td><td>Reste : ${fmt(due(Y))}</td><td>${offCell(String(Y))}</td></tr></tbody></table></div></div>`;
 }
 
 function settings() {
@@ -431,7 +433,11 @@ async function xlsLogo(sheets, file) { // Excel avec le logo (SheetJS ne sait pa
         r.forEach((v, c) => {
           const cell = row.getCell(c + 1); cell.value = v;
           if (i === 0) { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E2A52' } }; }
-          else { if ((sh.num || []).includes(c) && typeof v === 'number') cell.numFmt = '#,##0.00'; if (sh.total && i === sh.rows.length - 1) cell.font = { bold: true }; }
+          else {
+            if ((sh.num || []).includes(c) && typeof v === 'number' && (sh.total == null || i <= sh.total)) cell.numFmt = '#,##0.00';
+            if (sh.total === i) cell.font = { bold: true };
+            if (sh.grey && sh.grey.has(i)) cell.font = { italic: true, color: { argb: 'FF8A92A8' } }; // jour non compté
+          }
         });
       });
     });
@@ -739,23 +745,37 @@ function drawCharts() {
 const sl = () => sch().name.replace(/[^\w\u00C0-\u017F]+/g, '-'); // nom d'école utilisable dans un nom de fichier
 function xlsSave(wb, name) { saveBlob(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name); }
 const dash = n => n ? n : '-';
+// Jours non travaillés (fériés / vacances / absences) : jamais comptés dans les heures ni le revenu
+const offsIn = prefix => db.off.filter(o => o.school === db.current && o.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date)); // prefix : 'AAAA' ou 'AAAA-MM'
+const offStat = l => ({ ferie: l.filter(o => o.type === 'ferie').length, vacances: l.filter(o => o.type === 'vacances').length, absent: l.filter(o => o.type === 'absent').length, n: l.length });
+const offTxt = st => [st.ferie && `${st.ferie} férié(s)`, st.vacances && `${st.vacances} vacances`, st.absent && `${st.absent} absence(s)`].filter(Boolean).join(', ');
+const offCell = prefix => { const st = offStat(offsIn(prefix)); return st.n ? offTxt(st) : '-'; };
+const offKpi = (label, prefix) => { const st = offStat(offsIn(prefix)); return kpi2(label, st.n || '-', st.n ? offTxt(st) : 'Aucun'); };
+const offSummary = st => [['Jours non travaillés (non comptés)', st.n ? `${st.n} jour(s)` : 'Aucun'], ['Dont jours fériés', st.ferie], ...(isEcole(sch()) ? [['Dont jours de vacances', st.vacances]] : []), ['Dont jours d\'absence', st.absent]];
+const dayLines = (prefix, rs, ro) => [...mine().filter(x => x.date.startsWith(prefix)).map(x => ({ d: x.date, r: rs(x) })), ...offsIn(prefix).map(o => ({ d: o.date, off: true, r: ro(o) }))].sort((a, b) => a.d.localeCompare(b.d));
 async function xlsMonth() {
-  const l = byMonth(Y, M), t = sum(l);
-  const rows = [['Date', 'Jour', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...l.map(s => [s.date, wd(s.date), s.hours, s.rate, inc(s), s.notes]), ['Total', '', dash(t.h), '', dash(t.i), '']];
-  if (await xlsLogo([{ name: MOIS[M], title: `Rapport mensuel — ${MOIS[M]} ${Y}`, rows, cols: [12, 12, 10, 12, 14, 30], num: [2, 3, 4], total: true }], `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`)) return;
-  const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 30 }];
-  Object.keys(ws).forEach(k => { if (k[0] !== '!' && typeof ws[k].v === 'number') ws[k].z = '#,##0.00'; });
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, MOIS[M]); xlsSave(wb, `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`);
+  const t = sum(byMonth(Y, M)), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
+  const lines = dayLines(pre, x => [x.date, wd(x.date), 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
+  const rows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...lines.map(x => x.r), ['Total', '', '', dash(t.h), '', dash(t.i), ''], [], ...offSummary(st).map(([a, b]) => [a, '', '', b])];
+  const ti = lines.length + 1, file = `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`;
+  if (await xlsLogo([{ name: MOIS[M], title: `Rapport mensuel — ${MOIS[M]} ${Y}`, rows, cols: [12, 12, 22, 10, 12, 14, 30], num: [3, 4, 5], total: ti, grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)) }], file)) return;
+  const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [12, 12, 22, 10, 12, 14, 30].map(w => ({ wch: w }));
+  Object.keys(ws).forEach(k => { if (k[0] !== '!' && typeof ws[k].v === 'number' && +k.replace(/[A-Z]+/, '') <= ti + 1) ws[k].z = '#,##0.00'; });
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, MOIS[M]); xlsSave(wb, file);
 }
 async function xlsYear() {
-  const t = monthTotals(Y), tot = sum(mine().filter(s => yearOf(s) === Y));
-  const sRows = [['Mois', 'Jours', 'Heures', 'Revenu (DH)'], ...t.map((x, i) => [MOIS[i], dash(x.d), dash(x.h), dash(x.i)]), ['Total', dash(tot.d), dash(tot.h), dash(tot.i)]];
-  const dRows = [['Date', 'Jour', 'Heures', 'Taux', 'Revenu', 'Notes'], ...mine().filter(s => yearOf(s) === Y).sort((a, b) => a.date.localeCompare(b.date)).map(s => [s.date, wd(s.date), s.hours, s.rate, inc(s), s.notes])];
-  if (await xlsLogo([{ name: 'Synthèse ' + Y, title: `Bilan annuel — ${Y}`, rows: sRows, cols: [14, 12, 12, 14], num: [3], total: true }, { name: 'Détails', title: `Détail des séances — ${Y}`, rows: dRows, cols: [14, 12, 12, 14, 14, 30], num: [2, 3, 4] }], `bilan-annuel-${sl()}-${Y}.xlsx`)) return;
-  const ws = XLSX.utils.aoa_to_sheet(sRows);
-  const det = XLSX.utils.aoa_to_sheet(dRows);
-  ws['!cols'] = det['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 30 }];
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Synthèse ' + Y); XLSX.utils.book_append_sheet(wb, det, 'Détails'); xlsSave(wb, `bilan-annuel-${sl()}-${Y}.xlsx`);
+  const t = monthTotals(Y), tot = sum(mine().filter(x => yearOf(x) === Y)), stY = offStat(offsIn(String(Y))), mst = i => offStat(offsIn(`${Y}-${pad(i + 1)}`));
+  const sRows = [['Mois', 'Jours', 'Heures', 'Revenu (DH)', 'Jours fériés', 'Jours vacances', 'Jours absence'],
+    ...t.map((x, i) => { const o = mst(i); return [MOIS[i], dash(x.d), dash(x.h), dash(x.i), dash(o.ferie), dash(o.vacances), dash(o.absent)]; }),
+    ['Total', dash(tot.d), dash(tot.h), dash(tot.i), dash(stY.ferie), dash(stY.vacances), dash(stY.absent)], [],
+    ['Les jours fériés, vacances et absences ne sont pas comptés dans les heures ni dans le revenu.']];
+  const lines = dayLines(String(Y), x => [x.date, wd(x.date), 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
+  const dRows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux', 'Revenu', 'Notes'], ...lines.map(x => x.r)], file = `bilan-annuel-${sl()}-${Y}.xlsx`;
+  if (await xlsLogo([{ name: 'Synthèse ' + Y, title: `Bilan annuel — ${Y}`, rows: sRows, cols: [14, 12, 12, 14, 14, 14, 14], num: [3], total: 13 },
+    { name: 'Détails', title: `Détail des jours — ${Y}`, rows: dRows, cols: [14, 12, 22, 12, 12, 14, 30], num: [3, 4, 5], grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)) }], file)) return;
+  const ws = XLSX.utils.aoa_to_sheet(sRows), det = XLSX.utils.aoa_to_sheet(dRows);
+  ws['!cols'] = [14, 12, 12, 14, 14, 14, 14].map(w => ({ wch: w })); det['!cols'] = [14, 12, 22, 12, 12, 14, 30].map(w => ({ wch: w }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Synthèse ' + Y); XLSX.utils.book_append_sheet(wb, det, 'Détails'); xlsSave(wb, file);
 }
 // Bilan général pour les PDF : ce qui est gagné, déjà encaissé, reste à encaisser, mois payés / non payés
 const frDate = d => d.split('-').reverse().join('/');
@@ -767,7 +787,7 @@ function paySummary(y) {
   return { paid, unpaid, enc: MOIS.reduce((a, _, m) => a + paidOf(y, m), 0), due: due(y) };
 }
 const listMois = l => l.length ? l.map(m => MOIS[m]).join(', ') : 'Aucun';
-function pdfDoc(title, period, head, body, summary) {
+function pdfDoc(title, period, head, body, summary, grey, extra) {
   const { jsPDF } = window.jspdf, p = new jsPDF(), navy = () => p.setTextColor(30, 42, 82), sc = sch();
   let tx = 14;
   if (sc.logo) { // logo de l'école, ratio conservé (18 mm de haut, 40 mm de large au maximum)
@@ -778,38 +798,52 @@ function pdfDoc(title, period, head, body, summary) {
   let y = 34;
   if (summary && summary.length) {
     p.setFontSize(11); navy(); p.text('Bilan général', 14, y + 2);
-    p.autoTable({ startY: y + 5, body: summary, theme: 'grid', styles: { fontSize: 10 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 62, fillColor: [241, 245, 251] } } });
+    p.autoTable({ startY: y + 5, body: summary, theme: 'grid', styles: { fontSize: 10 }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 70, fillColor: [241, 245, 251] } } });
     y = p.lastAutoTable.finalY + 9;
     p.setFontSize(11); navy(); p.text('Détail', 14, y); y += 3;
   }
-  p.autoTable({ startY: y, head: [head], body, headStyles: { fillColor: [30, 42, 82] }, alternateRowStyles: { fillColor: [241, 245, 251] } });
+  p.autoTable({
+    startY: y, head: [head], body, headStyles: { fillColor: [30, 42, 82] }, alternateRowStyles: { fillColor: [241, 245, 251] },
+    didParseCell: grey ? d => { if (d.section === 'body' && grey.has(d.row.index)) { d.cell.styles.textColor = [130, 138, 160]; d.cell.styles.fontStyle = 'italic'; } } : undefined // jours non comptés en gris
+  });
+  if (extra && extra.body.length) {
+    let y2 = p.lastAutoTable.finalY + 9; if (y2 > 262) { p.addPage(); y2 = 20; }
+    p.setFontSize(11); navy(); p.text(extra.title, 14, y2);
+    p.autoTable({ startY: y2 + 3, head: [extra.head], body: extra.body, headStyles: { fillColor: [130, 138, 160] } });
+  }
   return { save: name => saveBlob(p.output('blob'), name) };
 }
 function pdfMonth() {
-  const l = byMonth(Y, M), t = sum(l), ps = paySummary(Y), pi = payInfo(Y, M);
+  const t = sum(byMonth(Y, M)), ps = paySummary(Y), pi = payInfo(Y, M), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
+  const lines = dayLines(pre, x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x))], o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté']);
   pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`, ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)'],
-    [...l.map(s => [s.date, wd(s.date), fmtH(s.hours), fmtP(s.rate), fmtP(inc(s))]), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
+    [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
-      ['Jours travaillés', t.d || '-'],
+      ['Jours travaillés', String(t.d || '-')],
+      ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
       ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
       [`Reste à encaisser (année ${Y})`, money(ps.due)],
       [`Mois payés (${Y})`, listMois(ps.paid)],
-      [`Mois non payés (${Y})`, listMois(ps.unpaid)]]).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
+      [`Mois non payés (${Y})`, listMois(ps.unpaid)]],
+    new Set(lines.map((x, i) => x.off ? i : -1))).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
 }
 function pdfYear() {
-  const t = monthTotals(Y), tot = sum(mine().filter(s => yearOf(s) === Y)), ps = paySummary(Y);
-  pdfDoc('Bilan annuel', String(Y), ['Mois', 'Jours', 'Heures', 'Revenu (DH)', 'Paiement'],
-    [...t.map((x, i) => { const pi = payInfo(Y, i); return [MOIS[i], x.d || '-', fmtH(x.h), fmtP(x.i), pi ? `Payé le ${frDate(pi.date)}` : x.i ? 'Non payé' : '-']; }),
-      ['Total', tot.d || '-', fmtH(tot.h), fmtP(tot.i), `Reste : ${money(ps.due)}`]], [
+  const t = monthTotals(Y), tot = sum(mine().filter(x => yearOf(x) === Y)), ps = paySummary(Y), stY = offStat(offsIn(String(Y)));
+  pdfDoc('Bilan annuel', String(Y), ['Mois', 'Jours', 'Heures', 'Revenu (DH)', 'Paiement', 'Non comptés'],
+    [...t.map((x, i) => { const pi = payInfo(Y, i); return [MOIS[i], x.d || '-', fmtH(x.h), fmtP(x.i), pi ? `Payé le ${frDate(pi.date)}` : x.i ? 'Non payé' : '-', offCell(`${Y}-${pad(i + 1)}`)]; }),
+      ['Total', tot.d || '-', fmtH(tot.h), fmtP(tot.i), `Reste : ${money(ps.due)}`, offCell(String(Y))]], [
       ['Revenu annuel', money(tot.i)],
       ['Heures travaillées', tot.h ? fmtH(tot.h) + ' h' : '-'],
-      ['Jours travaillés', tot.d || '-'],
+      ['Jours travaillés', String(tot.d || '-')],
+      ...offSummary(stY).map(([a, b]) => [a, String(b)]),
       ['Déjà encaissé', money(ps.enc)],
       ['Reste à encaisser', money(ps.due)],
       ['Mois payés', listMois(ps.paid)],
-      ['Mois non payés', listMois(ps.unpaid)]]).save(`bilan-annuel-${sl()}-${Y}.pdf`);
+      ['Mois non payés', listMois(ps.unpaid)]], null,
+    { title: 'Jours non comptés (fériés, vacances, absences)', head: ['Type', 'Période', 'Jours'],
+      body: offPeriods().map(x => [OFFLBL[x.type], x.from === x.to ? frDate(x.from) : `${frDate(x.from)} au ${frDate(x.to)}`, String(x.n)]) }).save(`bilan-annuel-${sl()}-${Y}.pdf`);
 }
 
 /* ---------- Thème clair / sombre ---------- */
