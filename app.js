@@ -116,7 +116,7 @@ function monthly() {
     const dt = iso(Y, M, d), s = mine().find(x => x.date === dt), w = wd(dt), o = offOf(dt), plan = planOf(dt);
     rows += `<tr class="${w === 'Dimanche' || w === 'Samedi' ? 'we' : ''}"><td>${pad(d)}</td><td>${w}</td>
       <td><input type="number" min="0" max="24" step="0.25" class="form-control form-control-sm w-auto" value="${s ? s.hours : ''}" placeholder="${plan || ''}" ${o ? 'disabled' : ''} onchange="setSession('${dt}',this.value)"></td>
-      <td><select class="form-select form-select-sm w-auto" onchange="setOff('${dt}',this.value)"><option value="">Travail</option><option value="ferie" ${o && o.type === 'ferie' ? 'selected' : ''}>Férié</option><option value="vacances" ${o && o.type === 'vacances' ? 'selected' : ''}>Vacances</option><option value="absent" ${o && o.type === 'absent' ? 'selected' : ''}>Absent</option></select></td>
+      <td><select class="form-select form-select-sm w-auto" onchange="setOff('${dt}',this.value)"><option value="">Travail</option><option value="ferie" ${o && o.type === 'ferie' ? 'selected' : ''}>Férié</option>${isEcole(sch()) || (o && o.type === 'vacances') ? `<option value="vacances" ${o && o.type === 'vacances' ? 'selected' : ''}>Vacances</option>` : ''}<option value="absent" ${o && o.type === 'absent' ? 'selected' : ''}>Absent</option></select></td>
       <td>${s ? fmt(s.rate) : '-'}</td><td>${s ? fmt(inc(s)) : '-'}</td></tr>`;
   }
   const pay = p && p.paid
@@ -170,6 +170,10 @@ function settings() {
     <div class="col-md-6"><label>Nom de l'école</label><input id="sn" class="form-control" value="${esc(s.name)}"></div>
     <div class="col-md-3"><label>Taux horaire (DH)</label><input id="sr" type="number" min="0" step="0.5" class="form-control" value="${s.rate}"></div>
     <div class="col-md-3"><label>Année financière</label><input id="sf" type="number" class="form-control" value="${db.settings.fy}"></div>
+    <div class="col-md-6"><label>Type</label><select id="sk" class="form-select"><option value="ecole" ${isEcole(s) ? 'selected' : ''}>École (accepte les vacances)</option><option value="cours" ${isEcole(s) ? '' : 'selected'}>Cours particulier (pas de vacances)</option></select></div>
+    <div class="col-md-6"><label>Logo (PDF et Excel)</label><div class="d-flex align-items-center gap-2 flex-wrap"><img id="logoPrev" ${s.logo ? `src="${s.logo}"` : 'style="display:none"'} style="max-height:44px;max-width:120px" alt="logo">
+      <label class="btn btn-outline-secondary btn-sm m-0"><i class="fa-solid fa-image"></i> Choisir une image<input type="file" accept="image/*" hidden onchange="setLogo(this.files[0]);this.value=''"></label>
+      <button id="logoDel" class="btn btn-sm btn-outline-danger" ${s.logo ? '' : 'style="display:none"'} onclick="delLogo()">Retirer</button></div></div>
     <div class="col-12"><label>Emploi du temps (heures par jour de la semaine)</label><div class="row g-2">${[1, 2, 3, 4, 5, 6, 0].map(i => `<div class="col-3 col-md"><small>${JOURS[i].slice(0, 3)}</small><input type="number" min="0" max="24" step="0.25" class="form-control form-control-sm sch" data-d="${i}" value="${(s.sched || {})[i] || ''}"></div>`).join('')}</div></div>
     <div class="col-12"><label>Notes</label><textarea id="sx" class="form-control">${esc(s.notes)}</textarea></div>
     <div class="col-12 d-flex gap-2 flex-wrap"><button class="btn btn-tq" onclick="saveSet(false)">Enregistrer</button>
@@ -206,6 +210,12 @@ async function saveSet(all) {
     const n = mine().filter(x => x.rate !== r).length;
     if (n) { const a = await askRate(s.rate, r, n); if (a === 'cancel') return; all = a === 'all'; }
   }
+  const kind = $('#sk') && $('#sk').value === 'cours' ? 'cours' : 'ecole'; // un cours particulier n'a pas de vacances
+  if (kind === 'cours' && db.off.some(o => o.school === s.id && o.type === 'vacances')) {
+    if (!confirm("Un cours particulier n'a pas de vacances : supprimer les jours « Vacances » déjà enregistrés pour cette école ?")) return;
+    db.off = db.off.filter(o => !(o.school === s.id && o.type === 'vacances'));
+  }
+  s.kind = kind;
   s.name = $('#sn').value.trim() || s.name; s.rate = r; s.notes = $('#sx').value; db.settings.fy = f;
   s.sched = {}; document.querySelectorAll('.sch').forEach(i => { const h = parseFloat(i.value); if (h > 0) s.sched[i.dataset.d] = h; });
   if (all) mine().forEach(x => x.rate = r);
@@ -266,7 +276,7 @@ function mergeData(d) {
   let add = 0, same = 0, bad = 0; const diff = [];
   const s0 = db.schools[0]; // appareil neuf : on remplace l'école vide par défaut par celles de la sauvegarde
   if (!db.sessions.length && db.schools.length === 1 && s0.name === 'Mon École' && !s0.notes && !Object.keys(s0.sched || {}).length) { db.schools = []; db.current = d.current; }
-  d.schools.forEach(s => { if (!db.schools.some(x => x.id === s.id)) db.schools.push({ id: String(s.id), name: String(s.name || 'École'), rate: +s.rate || 0, notes: String(s.notes || ''), sched: s.sched || {} }); });
+  d.schools.forEach(s => { if (!db.schools.some(x => x.id === s.id)) db.schools.push({ id: String(s.id), name: String(s.name || 'École'), rate: +s.rate || 0, notes: String(s.notes || ''), sched: s.sched || {}, kind: s.kind === 'cours' ? 'cours' : 'ecole', ...(typeof s.logo === 'string' && /^data:image\/(png|jpeg);base64,/.test(s.logo) ? { logo: s.logo, logoAR: +s.logoAR || 1 } : {}) }); });
   d.sessions.forEach(s => {
     const ok = /^\d{4}-\d{2}-\d{2}$/.test(s.date) && s.hours > 0 && s.hours <= 24 && s.rate >= 0 && db.schools.some(x => x.id === s.school);
     if (!ok) return bad++;
@@ -361,6 +371,7 @@ const offOf = date => db.off.find(o => o.school === db.current && o.date === dat
 const wdi = date => new Date(date + 'T00:00:00').getDay();
 const planOf = date => +(sch().sched || {})[wdi(date)] || 0; // heures prévues par l'emploi du temps
 function setOff(date, type) { // type vide = retirer le statut
+  if (type === 'vacances' && !isEcole(sch())) return toast('Pas de vacances pour un cours particulier'), render();
   db.off = db.off.filter(o => !(o.school === db.current && o.date === date));
   if (type) { db.sessions = db.sessions.filter(s => !(s.school === db.current && s.date === date)); db.off.push({ school: db.current, date, type }); }
   save(); render();
@@ -376,6 +387,59 @@ function fillMonth() { // remplit uniquement les jours vides, sans écraser ni t
 }
 const askToday = dt => { const h = parseFloat(prompt("Nombre d'heures :")); if (h > 0) setSession(dt, h); };
 function clearDay(dt) { setOff(dt, ''); setSession(dt, 0); }
+
+/* ---------- Type d'établissement et logo ---------- */
+const isEcole = x => (x && x.kind) !== 'cours'; // « École » accepte les vacances ; « Cours particulier » non
+function setLogo(file) { // image réduite (160 px max) et stockée avec l'école : elle suit la synchro
+  if (!file) return;
+  if (!/^image\//i.test(file.type || '')) return toast('Choisissez une image (PNG ou JPG)');
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 160 / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
+    URL.revokeObjectURL(url);
+    const s = sch(); s.logo = c.toDataURL('image/png'); s.logoAR = +(w / h).toFixed(3); save();
+    const pv = $('#logoPrev'), del = $('#logoDel'); if (pv) { pv.src = s.logo; pv.style.display = ''; } if (del) del.style.display = '';
+    toast('Logo enregistré');
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast('Image illisible'); };
+  img.src = url;
+}
+function delLogo() {
+  const s = sch(); delete s.logo; delete s.logoAR; save();
+  const pv = $('#logoPrev'), del = $('#logoDel'); if (pv) pv.style.display = 'none'; if (del) del.style.display = 'none';
+  toast('Logo retiré');
+}
+const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const loadScript = src => new Promise((res, rej) => { if (window.ExcelJS) return res(); const t = document.createElement('script'); t.src = src; t.onload = res; t.onerror = () => rej(new Error('chargement impossible')); document.head.appendChild(t); });
+async function xlsLogo(sheets, file) { // Excel avec le logo (SheetJS ne sait pas mettre d'image : on utilise ExcelJS, chargé seulement ici)
+  const sc = sch(), m = /^data:image\/(png|jpeg);base64,/.exec(sc.logo || ''); if (!m) return false;
+  try { await loadScript(EXCELJS); } catch (e) { toast('Logo non inclus dans Excel (bibliothèque indisponible : connexion ?)'); return false; }
+  try {
+    const wb = new ExcelJS.Workbook(), img = wb.addImage({ base64: sc.logo, extension: m[1] }), h = 64, w = Math.min(180, Math.round(h * (sc.logoAR || 1)));
+    sheets.forEach(sh => {
+      const ws = wb.addWorksheet(sh.name.replace(/[\\/*?:\[\]]/g, ' ').slice(0, 31));
+      ws.columns = sh.cols.map(c => ({ width: c }));
+      for (let r = 1; r <= 3; r++) ws.getRow(r).height = 22;
+      ws.addImage(img, { tl: { col: 0, row: 0 }, ext: { width: w, height: h } });
+      let tc = 1, px = 0; while (px < w + 8 && tc <= sh.cols.length) { px += sh.cols[tc - 1] * 7 + 5; tc++; } // colonne où commence le texte, à droite du logo
+      const c1 = ws.getRow(1).getCell(tc), c2 = ws.getRow(2).getCell(tc);
+      c1.value = sc.name; c1.font = { bold: true, size: 16, color: { argb: 'FF1E2A52' } };
+      c2.value = sh.title; c2.font = { size: 12, color: { argb: 'FF1E2A52' } };
+      sh.rows.forEach((r, i) => {
+        const row = ws.getRow(5 + i);
+        r.forEach((v, c) => {
+          const cell = row.getCell(c + 1); cell.value = v;
+          if (i === 0) { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E2A52' } }; }
+          else { if ((sh.num || []).includes(c) && typeof v === 'number') cell.numFmt = '#,##0.00'; if (sh.total && i === sh.rows.length - 1) cell.font = { bold: true }; }
+        });
+      });
+    });
+    const buf = await wb.xlsx.writeBuffer();
+    await saveBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), file);
+    return true;
+  } catch (e) { console.warn(e); toast('Excel avec logo impossible : export standard'); return false; }
+}
 
 /* ---------- Vacances / jours non travaillés : périodes et import CSV / Excel ---------- */
 const OFFLBL = { ferie: 'Férié', absent: 'Absent', vacances: 'Vacances' };
@@ -402,6 +466,7 @@ function applyOff(items, label, extra) { // items : [{school, date, type}]
 }
 function addPeriod() {
   const a = $('#vf').value, b = $('#vt').value || a, type = $('#vtype').value, skip = $('#vwe').checked;
+  if (type === 'vacances' && !isEcole(sch())) return toast('Pas de vacances pour un cours particulier');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b) || b < a) return toast('Dates invalides');
   const days = dateRange(a, b); if (days.length > 366) return toast('Période trop longue (366 jours maximum)');
   applyOff(days.filter(d => !(skip && days.length > 1 && [0, 6].includes(dow(d)))).map(date => ({ school: db.current, date, type })), `${OFFLBL[type]} du ${frDate(a)} au ${frDate(b)}`);
@@ -452,8 +517,9 @@ function rowsToOff(rows, skipWe = true) { // -> { items, errors, lines }
     const tr = idx.t >= 0 ? normH(r[idx.t]) : '', type = !tr || tr.includes('vac') || tr.includes('conge') ? 'vacances' : tr.includes('feri') ? 'ferie' : tr.includes('abs') ? 'absent' : null;
     if (!type) return errors.push(`ligne ${n} : type inconnu « ${r[idx.t]} »`);
     const sc = idx.c >= 0 ? normS(r[idx.c]) : '';
-    const schools = !sc ? [db.current] : ['toutes', 'tous', 'all', '*'].includes(sc) ? db.schools.map(x => x.id) : db.schools.filter(x => normS(x.name) === sc).map(x => x.id);
+    let schools = !sc ? [db.current] : ['toutes', 'tous', 'all', '*'].includes(sc) ? db.schools.map(x => x.id) : db.schools.filter(x => normS(x.name) === sc).map(x => x.id);
     if (!schools.length) return errors.push(`ligne ${n} : école inconnue « ${r[idx.c]} »`);
+    if (type === 'vacances') { const ok = schools.filter(id => isEcole(db.schools.find(x => x.id === id))); if (!ok.length) return errors.push(`ligne ${n} : pas de vacances pour un cours particulier`); schools = ok; }
     const days = dateRange(a, b); if (days.length > 366) return errors.push(`ligne ${n} : période trop longue`);
     lines++; days.filter(d => !(skipWe && days.length > 1 && [0, 6].includes(dow(d)))).forEach(date => schools.forEach(school => items.push({ school, date, type })));
   });
@@ -481,11 +547,11 @@ function modeleVacances() {
   saveBlob(new Blob(['\uFEFF' + 'Début;Fin;Type;École\r\n2025-04-14;2025-04-25;Vacances;\r\n2025-05-01;;Férié;\r\n2025-06-19;2025-06-20;Absent;Toutes\r\n'], { type: 'text/csv;charset=utf-8' }), 'modele-vacances.csv');
 }
 function vacancesCard() {
-  const per = offPeriods(), badge = t => t === 'vacances' ? 'bg-info text-dark' : t === 'ferie' ? 'bg-secondary' : 'bg-warning text-dark';
+  const ec = isEcole(sch()), per = offPeriods(), badge = t => t === 'vacances' ? 'bg-info text-dark' : t === 'ferie' ? 'bg-secondary' : 'bg-warning text-dark';
   const list = per.length ? `<ul class="list-unstyled mb-0 mt-3">${per.map(x => `<li class="d-flex align-items-center gap-2 py-1 border-top flex-wrap"><span class="badge ${badge(x.type)}">${OFFLBL[x.type]}</span><span>${x.from === x.to ? frDate(x.from) : frDate(x.from) + ' → ' + frDate(x.to)}</span><small class="text-muted">${x.n} jour(s)</small><button class="btn btn-sm btn-outline-danger ms-auto" onclick="delPeriod('${x.from}','${x.to}','${x.type}')"><i class="fa-solid fa-trash"></i></button></li>`).join('')}</ul>` : `<small class="text-muted d-block mt-3">Aucune période enregistrée pour ${Y}.</small>`;
-  return `<div class="cardx mt-3"><h6>Vacances et jours non travaillés — ${esc(sch().name)}</h6>
-    <small class="text-muted d-block mb-2">Ces jours ne sont pas comptés et « Remplir le mois » les saute.</small>
-    <div class="row g-2 align-items-end"><div class="col-6 col-md-3"><label>Type</label><select id="vtype" class="form-select"><option value="vacances">Vacances</option><option value="ferie">Férié</option><option value="absent">Absent</option></select></div>
+  return `<div class="cardx mt-3"><h6>${ec ? 'Vacances et jours non travaillés' : 'Jours non travaillés (férié / absent)'} — ${esc(sch().name)}</h6>
+    <small class="text-muted d-block mb-2">Ces jours ne sont pas comptés et « Remplir le mois » les saute.${ec ? '' : ' <b>Cours particulier : pas de vacances</b> (vous pouvez travailler pendant les vacances) ; changez le type de l\'école dans « École sélectionnée » si besoin.'}</small>
+    <div class="row g-2 align-items-end"><div class="col-6 col-md-3"><label>Type</label><select id="vtype" class="form-select">${ec ? '<option value="vacances">Vacances</option>' : ''}<option value="ferie">Férié</option><option value="absent">Absent</option></select></div>
     <div class="col-6 col-md-3"><label>Du</label><input id="vf" type="date" class="form-control"></div>
     <div class="col-6 col-md-3"><label>Au</label><input id="vt" type="date" class="form-control"></div>
     <div class="col-6 col-md-3"><button class="btn btn-tq w-100" onclick="addPeriod()">Ajouter la période</button></div>
@@ -532,7 +598,7 @@ const saveMeta = () => { try { localStorage.setItem(SMK, JSON.stringify(smeta));
 const stableSched = o => Object.keys(o || {}).sort().map(k => [k, +o[k]]);
 function records() { // tout ce qui se synchronise, sous forme clé -> valeur
   const m = new Map(), add = (k, v) => m.set(k, { v, sig: JSON.stringify(v) });
-  db.schools.forEach(x => add('C|' + x.id, { id: x.id, name: x.name, rate: +x.rate || 0, notes: x.notes || '', sched: stableSched(x.sched) }));
+  db.schools.forEach(x => add('C|' + x.id, { id: x.id, name: x.name, rate: +x.rate || 0, notes: x.notes || '', sched: stableSched(x.sched), ...(x.kind === 'cours' ? { kind: 'cours' } : {}), ...(x.logo ? { logo: x.logo, logoAR: x.logoAR || 1 } : {}) }));
   db.sessions.forEach(x => add('S|' + x.school + '|' + x.date, { school: x.school, date: x.date, hours: +x.hours, rate: +x.rate, notes: x.notes || '' }));
   db.off.forEach(x => add('O|' + x.school + '|' + x.date, { school: x.school, date: x.date, type: x.type }));
   Object.entries(db.pay).forEach(([k, x]) => { if (x) add('P|' + k, { paid: !!x.paid, date: x.date || '', amount: +x.amount || 0 }); });
@@ -592,7 +658,7 @@ function mergeSync(r) {
   const prev = Object.fromEntries(db.schools.map(x => ['C|' + x.id, x]));
   const order = db.schools.map(x => 'C|' + x.id), sk = [...out.keys()].filter(k => k[0] === 'C');
   sk.sort((a, b) => { const ia = order.indexOf(a), ib = order.indexOf(b); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib) || (a < b ? -1 : 1); });
-  db.schools = sk.map(k => { const v = out.get(k).v; return { ...(prev[k] || {}), id: v.id, name: v.name, rate: v.rate, notes: v.notes, sched: Object.fromEntries(v.sched || []) }; });
+  db.schools = sk.map(k => { const v = out.get(k).v; return { ...(prev[k] || {}), id: v.id, name: v.name, rate: v.rate, notes: v.notes, sched: Object.fromEntries(v.sched || []), kind: v.kind === 'cours' ? 'cours' : 'ecole', logo: v.logo || '', logoAR: v.logoAR || 0 }; });
   const of = t => [...out].filter(([k]) => k[0] === t);
   db.sessions = of('S').map(([, w]) => ({ school: w.v.school, date: w.v.date, hours: w.v.hours, rate: w.v.rate, notes: w.v.notes || '' }));
   db.off = of('O').map(([, w]) => ({ school: w.v.school, date: w.v.date, type: w.v.type }));
@@ -673,17 +739,21 @@ function drawCharts() {
 const sl = () => sch().name.replace(/[^\w\u00C0-\u017F]+/g, '-'); // nom d'école utilisable dans un nom de fichier
 function xlsSave(wb, name) { saveBlob(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name); }
 const dash = n => n ? n : '-';
-function xlsMonth() {
+async function xlsMonth() {
   const l = byMonth(Y, M), t = sum(l);
   const rows = [['Date', 'Jour', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...l.map(s => [s.date, wd(s.date), s.hours, s.rate, inc(s), s.notes]), ['Total', '', dash(t.h), '', dash(t.i), '']];
+  if (await xlsLogo([{ name: MOIS[M], title: `Rapport mensuel — ${MOIS[M]} ${Y}`, rows, cols: [12, 12, 10, 12, 14, 30], num: [2, 3, 4], total: true }], `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`)) return;
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 30 }];
   Object.keys(ws).forEach(k => { if (k[0] !== '!' && typeof ws[k].v === 'number') ws[k].z = '#,##0.00'; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, MOIS[M]); xlsSave(wb, `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`);
 }
-function xlsYear() {
+async function xlsYear() {
   const t = monthTotals(Y), tot = sum(mine().filter(s => yearOf(s) === Y));
-  const ws = XLSX.utils.aoa_to_sheet([['Mois', 'Jours', 'Heures', 'Revenu (DH)'], ...t.map((x, i) => [MOIS[i], dash(x.d), dash(x.h), dash(x.i)]), ['Total', dash(tot.d), dash(tot.h), dash(tot.i)]]);
-  const det = XLSX.utils.aoa_to_sheet([['Date', 'Jour', 'Heures', 'Taux', 'Revenu', 'Notes'], ...mine().filter(s => yearOf(s) === Y).sort((a, b) => a.date.localeCompare(b.date)).map(s => [s.date, wd(s.date), s.hours, s.rate, inc(s), s.notes])]);
+  const sRows = [['Mois', 'Jours', 'Heures', 'Revenu (DH)'], ...t.map((x, i) => [MOIS[i], dash(x.d), dash(x.h), dash(x.i)]), ['Total', dash(tot.d), dash(tot.h), dash(tot.i)]];
+  const dRows = [['Date', 'Jour', 'Heures', 'Taux', 'Revenu', 'Notes'], ...mine().filter(s => yearOf(s) === Y).sort((a, b) => a.date.localeCompare(b.date)).map(s => [s.date, wd(s.date), s.hours, s.rate, inc(s), s.notes])];
+  if (await xlsLogo([{ name: 'Synthèse ' + Y, title: `Bilan annuel — ${Y}`, rows: sRows, cols: [14, 12, 12, 14], num: [3], total: true }, { name: 'Détails', title: `Détail des séances — ${Y}`, rows: dRows, cols: [14, 12, 12, 14, 14, 30], num: [2, 3, 4] }], `bilan-annuel-${sl()}-${Y}.xlsx`)) return;
+  const ws = XLSX.utils.aoa_to_sheet(sRows);
+  const det = XLSX.utils.aoa_to_sheet(dRows);
   ws['!cols'] = det['!cols'] = [{ wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 30 }];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Synthèse ' + Y); XLSX.utils.book_append_sheet(wb, det, 'Détails'); xlsSave(wb, `bilan-annuel-${sl()}-${Y}.xlsx`);
 }
@@ -698,9 +768,13 @@ function paySummary(y) {
 }
 const listMois = l => l.length ? l.map(m => MOIS[m]).join(', ') : 'Aucun';
 function pdfDoc(title, period, head, body, summary) {
-  const { jsPDF } = window.jspdf, p = new jsPDF(), navy = () => p.setTextColor(30, 42, 82);
-  p.setFontSize(16); navy(); p.text(sch().name, 14, 18);
-  p.setFontSize(12); navy(); p.text(`${title} — ${period}`, 14, 27);
+  const { jsPDF } = window.jspdf, p = new jsPDF(), navy = () => p.setTextColor(30, 42, 82), sc = sch();
+  let tx = 14;
+  if (sc.logo) { // logo de l'école, ratio conservé (18 mm de haut, 40 mm de large au maximum)
+    try { const ar = sc.logoAR || 1; let hh = 18, ww = hh * ar; if (ww > 40) { ww = 40; hh = 40 / ar; } p.addImage(sc.logo, /^data:image\/jpeg/.test(sc.logo) ? 'JPEG' : 'PNG', 14, 8 + (18 - hh) / 2, ww, hh); tx = 14 + ww + 5; } catch (e) { console.warn(e); }
+  }
+  p.setFontSize(16); navy(); p.text(sc.name, tx, 18);
+  p.setFontSize(12); navy(); p.text(`${title} — ${period}`, tx, 27);
   let y = 34;
   if (summary && summary.length) {
     p.setFontSize(11); navy(); p.text('Bilan général', 14, y + 2);
