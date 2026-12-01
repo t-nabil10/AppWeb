@@ -102,7 +102,7 @@ const recentRows = l => l.map(s => `<tr><td>${s.date.split('-').reverse().join('
 function dashboard() {
   const cur = sum(byMonth(Y, M)), yr = sum(mine().filter(s => yearOf(s) === Y));
   const recent = [...mine()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  return `<h4 class="mb-3">Tableau de bord — ${Y}</h4>${todayCard()}<div class="row g-3 mb-3">
+  return `<h4 class="mb-3">Tableau de bord — ${Y}</h4>${missingCard()}${todayCard()}<div class="row g-3 mb-3">
     ${kpi('Revenu du mois (' + MOIS[M] + ')', fmt(cur.i) + ' DH', 'tq')}${kpi('Heures du mois', fmtH(cur.h))}
     ${kpi('Moyenne d\'heures / jour', fmtH(cur.d ? cur.h / cur.d : 0))}${kpi('Jours travaillés', cur.d || '-')}
     ${kpi('Revenu annuel', fmt(yr.i) + ' DH', 'gold')}${kpi('Reste à encaisser', fmt(due(Y)) + ' DH', 'tq')}
@@ -113,10 +113,10 @@ function dashboard() {
 }
 
 function monthly() {
-  const l = byMonth(Y, M), t = sum(l), n = dim(Y, M), p = db.pay[payKey(Y, M)]; let rows = '';
+  const l = byMonth(Y, M), t = sum(l), n = dim(Y, M), p = db.pay[payKey(Y, M)]; let rows = ''; const miss = new Set(missingDays(db.current).map(x => x.date)); // jours prévus mais non saisis
   for (let d = 1; d <= n; d++) {
     const dt = iso(Y, M, d), s = mine().find(x => x.date === dt), w = wd(dt), o = offOf(dt), plan = planOf(dt);
-    rows += `<tr class="${w === 'Dimanche' || w === 'Samedi' ? 'we' : ''}"><td>${pad(d)}</td><td>${w}</td>
+    rows += `<tr class="${w === 'Dimanche' || w === 'Samedi' ? 'we' : ''} ${miss.has(dt) ? 'table-warning' : ''}"><td>${pad(d)}${miss.has(dt) ? ' <i class="fa-solid fa-bell text-warning" title="Prévu à l\'emploi du temps, non saisi"></i>' : ''}</td><td>${w}</td>
       <td><input type="number" min="0" max="24" step="0.25" class="form-control form-control-sm w-auto" value="${s ? s.hours : ''}" placeholder="${plan || ''}" ${o ? 'disabled' : ''} onchange="setSession('${dt}',this.value)"></td>
       <td><select class="form-select form-select-sm w-auto" onchange="setOff('${dt}',this.value)"><option value="">Travail</option><option value="ferie" ${o && o.type === 'ferie' ? 'selected' : ''}>Férié</option>${isEcole(sch()) || (o && o.type === 'vacances') ? `<option value="vacances" ${o && o.type === 'vacances' ? 'selected' : ''}>Vacances</option>` : ''}<option value="absent" ${o && o.type === 'absent' ? 'selected' : ''}>Absent</option></select></td>
       <td>${s ? fmt(s.rate) : '-'}</td><td>${s ? fmt(inc(s)) : '-'}</td></tr>`;
@@ -181,7 +181,7 @@ function settings() {
     <div class="col-12 d-flex gap-2 flex-wrap"><button class="btn btn-tq" onclick="saveSet(false)">Enregistrer</button>
     <button class="btn btn-gold" onclick="saveSet(true)">Enregistrer et appliquer le taux aux séances passées</button>
     <button class="btn btn-outline-danger ms-auto" onclick="delSchool()">Supprimer cette école</button></div></div>
-    <small class="text-muted d-block mt-2">Quand vous changez le taux, l'application demande s'il s'applique aussi aux séances déjà saisies ou seulement aux nouvelles (l'historique garde alors son taux d'origine).</small></div>${vacancesCard()}`;
+    <small class="text-muted d-block mt-2">Quand vous changez le taux, l'application demande s'il s'applique aussi aux séances déjà saisies ou seulement aux nouvelles (l'historique garde alors son taux d'origine).</small></div>${vacancesCard()}${rappelCard()}`;
 }
 // Question posée quand le taux change alors que des séances existent déjà : nouvelles seulement / aussi les anciennes / annuler
 function askRate(oldR, newR, n) {
@@ -390,6 +390,73 @@ function fillMonth() { // remplit uniquement les jours vides, sans écraser ni t
 const askToday = dt => { const h = parseFloat(prompt("Nombre d'heures :")); if (h > 0) setSession(dt, h); };
 function clearDay(dt) { setOff(dt, ''); setSession(dt, 0); }
 
+/* ---------- Rappel : jours prévus à l'emploi du temps mais non saisis ---------- */
+const MISS_DAYS = 45, RMK = 'suiviHeuresRemind', RML = 'suiviHeuresRemindLast'; // réglage et dernier rappel : propres à l'appareil
+const remindCfg = () => { try { const c = JSON.parse(localStorage.getItem(RMK)); if (c && typeof c === 'object') return { on: c.on !== false, time: /^\d{2}:\d{2}$/.test(c.time) ? c.time : '18:00' }; } catch (e) {} return { on: true, time: '18:00' }; };
+const timePassed = () => { const [h, m] = remindCfg().time.split(':').map(Number), d = new Date(); return d.getHours() * 60 + d.getMinutes() >= h * 60 + m; };
+// aujourd'hui compte seulement une fois l'heure de rappel passée
+const missingDays = (sid, withToday = timePassed()) => { const t = isoToday(); return gapDays(sid, addDays(t, -MISS_DAYS), withToday ? t : addDays(t, -1)); };
+const missingAll = withToday => db.schools.map(x => ({ id: x.id, name: x.name, days: missingDays(x.id, withToday) })).filter(x => x.days.length);
+const dm = l => l.slice(0, 6).map(d => frDate(d.date).slice(0, 5)).join(', ') + (l.length > 6 ? '…' : '');
+function missingCard() {
+  if (!remindCfg().on) return '';
+  const list = missingAll(); if (!list.length) return '';
+  const total = list.reduce((a, x) => a + x.days.length, 0);
+  return `<div class="alert alert-warning mb-3"><div class="d-flex align-items-center gap-2"><i class="fa-solid fa-bell"></i><b>${total} jour(s) prévu(s) à l'emploi du temps non saisi(s)</b></div>${list.map(x => `<div class="mt-2"><div class="small"><b>${esc(x.name)}</b> : ${dm(x.days)} (${x.days.length})</div>
+    <div class="d-flex gap-2 flex-wrap mt-1"><button class="btn btn-sm btn-tq" onclick="fillMissing('${x.id}')">Ajouter avec les heures prévues</button><button class="btn btn-sm btn-outline-secondary" onclick="absentMissing('${x.id}')">Marquer absent</button><button class="btn btn-sm btn-outline-secondary" onclick="goMissing('${x.id}')">Voir / saisir</button></div></div>`).join('')}</div>`;
+}
+function fillMissing(sid) {
+  const sc = db.schools.find(x => x.id === sid), days = missingDays(sid); if (!sc || !days.length) return;
+  if (!confirm(`Ajouter ${days.length} jour(s) pour « ${sc.name} » avec les heures de l'emploi du temps ?\n${dm(days)}`)) return;
+  days.forEach(d => db.sessions.push({ school: sid, date: d.date, hours: d.h, rate: sc.rate, notes: '' }));
+  save(); render(); toast(days.length + ' jour(s) ajouté(s)');
+}
+function absentMissing(sid) {
+  const sc = db.schools.find(x => x.id === sid), days = missingDays(sid); if (!sc || !days.length) return;
+  if (!confirm(`Marquer ${days.length} jour(s) « Absent » pour « ${sc.name} » (ils ne seront pas comptés) ?\n${dm(days)}`)) return;
+  days.forEach(d => db.off.push({ school: sid, date: d.date, type: 'absent' }));
+  save(); render(); toast(days.length + ' jour(s) marqué(s) absent');
+}
+function goMissing(sid) { // ouvre le mois du premier jour oublié
+  const d = missingDays(sid)[0]; db.current = sid; if (d) { Y = +d.date.slice(0, 4); M = +d.date.slice(5, 7) - 1; }
+  save(true); go('monthly');
+}
+async function notify(title, body) { // notification du téléphone (via le service worker si possible)
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    const reg = navigator.serviceWorker && navigator.serviceWorker.getRegistration ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg && reg.showNotification) await reg.showNotification(title, { body, tag: 'jours-oublies', icon: 'icon-192.png', badge: 'icon-192.png' });
+    else new Notification(title, { body, tag: 'jours-oublies', icon: 'icon-192.png' });
+    return true;
+  } catch (e) { console.warn(e); return false; }
+}
+async function checkReminder() { // au plus un rappel par demi-journée (avant / après l'heure choisie)
+  if (!remindCfg().on) return;
+  const w = timePassed(), key = isoToday() + '|' + (w ? 1 : 0);
+  if (localStorage.getItem(RML) === key) return;
+  const list = missingAll(w); if (!list.length) return;
+  const total = list.reduce((a, x) => a + x.days.length, 0), body = list.map(x => `${x.name} : ${x.days.length} jour(s) (${dm(x.days)})`).join('\n');
+  if (await notify(`${total} jour(s) non saisi(s)`, body)) localStorage.setItem(RML, key);
+  else if (!document.hidden) { toast(`${total} jour(s) prévus à l'emploi du temps ne sont pas saisis`); localStorage.setItem(RML, key); }
+}
+async function enableNotif() {
+  if (!('Notification' in window)) return toast("Notifications indisponibles ici (sur iPhone, ajoutez d'abord l'application à l'écran d'accueil)");
+  const p = await Notification.requestPermission();
+  toast(p === 'granted' ? 'Notifications activées' : 'Notifications refusées : autorisez-les dans les réglages du téléphone'); render();
+}
+async function testNotif() { if (!(await notify('Test', 'Les rappels de jours oubliés apparaîtront ainsi.'))) toast("Activez d'abord les notifications"); }
+function saveRemind() { localStorage.setItem(RMK, JSON.stringify({ on: $('#rmOn').checked, time: $('#rmTime').value || '18:00' })); localStorage.removeItem(RML); render(); toast('Rappel enregistré'); }
+function rappelCard() {
+  const c = remindCfg(), perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const st = perm === 'granted' ? '<span class="badge bg-success">Notifications activées</span>' : perm === 'denied' ? '<span class="badge bg-danger">Notifications refusées (réglages du téléphone)</span>' : perm === 'unsupported' ? '<span class="badge bg-secondary">Notifications indisponibles ici</span>' : '<span class="badge bg-warning text-dark">Notifications non activées</span>';
+  return `<div class="cardx mt-3"><h6>Rappel des jours oubliés</h6>
+    <small class="text-muted d-block mb-2">Prévient quand un jour prévu à l'emploi du temps n'a été ni saisi ni marqué férié / vacances / absent (les ${MISS_DAYS} derniers jours, après la première saisie de l'école).</small>
+    <div class="d-flex align-items-center gap-3 flex-wrap"><label class="m-0"><input type="checkbox" id="rmOn" ${c.on ? 'checked' : ''} onchange="saveRemind()"> Activer le rappel</label>
+    <label class="m-0">Compter aujourd'hui à partir de <input type="time" id="rmTime" value="${c.time}" class="form-control form-control-sm d-inline-block w-auto" onchange="saveRemind()"></label></div>
+    <div class="d-flex align-items-center gap-2 flex-wrap mt-2">${st}<button class="btn btn-sm btn-outline-secondary" onclick="enableNotif()">Activer les notifications</button><button class="btn btn-sm btn-outline-secondary" onclick="testNotif()">Tester</button></div>
+    <small class="text-muted d-block mt-2">Le rappel s'affiche sur le tableau de bord, dans le suivi mensuel (jour jaune avec cloche) et par notification quand l'application est ouverte ou en arrière-plan. Application fermée : pas de notification (il n'y a pas de serveur).</small></div>`;
+}
+
 /* ---------- Type d'établissement et logo ---------- */
 const isEcole = x => (x && x.kind) !== 'cours'; // « École » accepte les vacances ; « Cours particulier » non
 function setLogo(file) { // image réduite (160 px max) et stockée avec l'école : elle suit la synchro
@@ -437,6 +504,7 @@ async function xlsLogo(sheets, file) { // Excel avec le logo (SheetJS ne sait pa
             if ((sh.num || []).includes(c) && typeof v === 'number' && (sh.total == null || i <= sh.total)) cell.numFmt = '#,##0.00';
             if (sh.total === i) cell.font = { bold: true };
             if (sh.grey && sh.grey.has(i)) cell.font = { italic: true, color: { argb: 'FF8A92A8' } }; // jour non compté
+            if (sh.hors && sh.hors.has(i)) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFECCD' } }; cell.font = { bold: true, color: { argb: 'FFA05A00' } }; } // hors emploi du temps
           }
         });
       });
@@ -752,13 +820,28 @@ const offTxt = st => [st.ferie && `${st.ferie} férié(s)`, st.vacances && `${st
 const offCell = prefix => { const st = offStat(offsIn(prefix)); return st.n ? offTxt(st) : '-'; };
 const offKpi = (label, prefix) => { const st = offStat(offsIn(prefix)); return kpi2(label, st.n || '-', st.n ? offTxt(st) : 'Aucun'); };
 const offSummary = st => [['Jours non travaillés (non comptés)', st.n ? `${st.n} jour(s)` : 'Aucun'], ['Dont jours fériés', st.ferie], ...(isEcole(sch()) ? [['Dont jours de vacances', st.vacances]] : []), ['Dont jours d\'absence', st.absent]];
-const dayLines = (prefix, rs, ro) => [...mine().filter(x => x.date.startsWith(prefix)).map(x => ({ d: x.date, r: rs(x) })), ...offsIn(prefix).map(o => ({ d: o.date, off: true, r: ro(o) }))].sort((a, b) => a.d.localeCompare(b.d));
+const hasPlan = sc => Object.values((sc || sch()).sched || {}).some(h => +h > 0);
+const horsPlan = x => hasPlan() && (!planOf(x.date) || Math.abs(x.hours - planOf(x.date)) > 0.001); // travaillé hors emploi du temps : jour non prévu ou heures différentes
+const minDate = (a, b) => (a < b ? a : b);
+const isoToday = () => { const d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
+const addDays = (dt, n) => { const d = new Date(dt + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
+// Jours prévus à l'emploi du temps mais jamais saisis (ni séance, ni férié/vacances/absence), entre from et to ; rien avant la 1re saisie de l'école
+function gapDays(sid, from, to) {
+  const sc = db.schools.find(x => x.id === sid); if (!sc || !hasPlan(sc)) return [];
+  const have = new Set(), out = []; let first = '';
+  [...db.sessions, ...db.off].forEach(x => { if (x.school === sid) { have.add(x.date); if (!first || x.date < first) first = x.date; } });
+  if (!first) return [];
+  for (let d = first > from ? first : from; d <= to; d = addDays(d, 1)) { const h = +(sc.sched || {})[wdi(d)] || 0; if (h > 0 && !have.has(d)) out.push({ date: d, h }); }
+  return out;
+}
+const dayLines = (prefix, rs, ro) => [...mine().filter(x => x.date.startsWith(prefix)).map(x => ({ d: x.date, r: rs(x), hors: horsPlan(x) })), ...offsIn(prefix).map(o => ({ d: o.date, off: true, r: ro(o) }))].sort((a, b) => a.d.localeCompare(b.d));
 async function xlsMonth() {
   const t = sum(byMonth(Y, M)), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
-  const lines = dayLines(pre, x => [x.date, wd(x.date), 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
-  const rows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...lines.map(x => x.r), ['Total', '', '', dash(t.h), '', dash(t.i), ''], [], ...offSummary(st).map(([a, b]) => [a, '', '', b])];
+  const lines = dayLines(pre, x => [x.date, wd(x.date), horsPlan(x) ? 'Travaillé — hors emploi du temps' : 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
+  const rows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...lines.map(x => x.r), ['Total', '', '', dash(t.h), '', dash(t.i), ''], [], ...offSummary(st).map(([a, b]) => [a, '', '', b]),
+    ['Jours hors emploi du temps', '', '', lines.filter(x => x.hors).length], ['Jours prévus non saisis', '', '', gapDays(db.current, pre + '-01', minDate(pre + '-' + pad(dim(Y, M)), addDays(isoToday(), -1))).length]];
   const ti = lines.length + 1, file = `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`;
-  if (await xlsLogo([{ name: MOIS[M], title: `Rapport mensuel — ${MOIS[M]} ${Y}`, rows, cols: [12, 12, 22, 10, 12, 14, 30], num: [3, 4, 5], total: ti, grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)) }], file)) return;
+  if (await xlsLogo([{ name: MOIS[M], title: `Rapport mensuel — ${MOIS[M]} ${Y}`, rows, cols: [12, 12, 22, 10, 12, 14, 30], num: [3, 4, 5], total: ti, grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)), hors: new Set(lines.map((x, i) => x.hors ? i + 1 : -1)) }], file)) return;
   const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [12, 12, 22, 10, 12, 14, 30].map(w => ({ wch: w }));
   Object.keys(ws).forEach(k => { if (k[0] !== '!' && typeof ws[k].v === 'number' && +k.replace(/[A-Z]+/, '') <= ti + 1) ws[k].z = '#,##0.00'; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, MOIS[M]); xlsSave(wb, file);
@@ -769,10 +852,10 @@ async function xlsYear() {
     ...t.map((x, i) => { const o = mst(i); return [MOIS[i], dash(x.d), dash(x.h), dash(x.i), dash(o.ferie), dash(o.vacances), dash(o.absent)]; }),
     ['Total', dash(tot.d), dash(tot.h), dash(tot.i), dash(stY.ferie), dash(stY.vacances), dash(stY.absent)], [],
     ['Les jours fériés, vacances et absences ne sont pas comptés dans les heures ni dans le revenu.']];
-  const lines = dayLines(String(Y), x => [x.date, wd(x.date), 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
+  const lines = dayLines(String(Y), x => [x.date, wd(x.date), horsPlan(x) ? 'Travaillé — hors emploi du temps' : 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
   const dRows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux', 'Revenu', 'Notes'], ...lines.map(x => x.r)], file = `bilan-annuel-${sl()}-${Y}.xlsx`;
   if (await xlsLogo([{ name: 'Synthèse ' + Y, title: `Bilan annuel — ${Y}`, rows: sRows, cols: [14, 12, 12, 14, 14, 14, 14], num: [3], total: 13 },
-    { name: 'Détails', title: `Détail des jours — ${Y}`, rows: dRows, cols: [14, 12, 22, 12, 12, 14, 30], num: [3, 4, 5], grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)) }], file)) return;
+    { name: 'Détails', title: `Détail des jours — ${Y}`, rows: dRows, cols: [14, 12, 22, 12, 12, 14, 30], num: [3, 4, 5], grey: new Set(lines.map((x, i) => x.off ? i + 1 : -1)), hors: new Set(lines.map((x, i) => x.hors ? i + 1 : -1)) }], file)) return;
   const ws = XLSX.utils.aoa_to_sheet(sRows), det = XLSX.utils.aoa_to_sheet(dRows);
   ws['!cols'] = [14, 12, 12, 14, 14, 14, 14].map(w => ({ wch: w })); det['!cols'] = [14, 12, 22, 12, 12, 14, 30].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Synthèse ' + Y); XLSX.utils.book_append_sheet(wb, det, 'Détails'); xlsSave(wb, file);
@@ -787,7 +870,7 @@ function paySummary(y) {
   return { paid, unpaid, enc: MOIS.reduce((a, _, m) => a + paidOf(y, m), 0), due: due(y) };
 }
 const listMois = l => l.length ? l.map(m => MOIS[m]).join(', ') : 'Aucun';
-function pdfDoc(title, period, head, body, summary, grey, extra) {
+function pdfDoc(title, period, head, body, summary, grey, extra, hors) {
   const { jsPDF } = window.jspdf, p = new jsPDF(), navy = () => p.setTextColor(30, 42, 82), sc = sch();
   let tx = 14;
   if (sc.logo) { // logo de l'école, ratio conservé (18 mm de haut, 40 mm de large au maximum)
@@ -804,7 +887,20 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
   }
   p.autoTable({
     startY: y, head: [head], body, headStyles: { fillColor: [30, 42, 82] }, alternateRowStyles: { fillColor: [241, 245, 251] },
-    didParseCell: grey ? d => { if (d.section === 'body' && grey.has(d.row.index)) { d.cell.styles.textColor = [130, 138, 160]; d.cell.styles.fontStyle = 'italic'; } } : undefined // jours non comptés en gris
+    didParseCell: d => {
+      if (d.section !== 'body') return;
+      // jours non comptés (férié / vacances / absence) : gris italique
+      if (grey && grey.has(d.row.index)) {
+        d.cell.styles.textColor = [130, 138, 160];
+        d.cell.styles.fontStyle = 'italic';
+      }
+      // jours travaillés hors emploi du temps : fond orange clair + texte orange foncé + gras
+      if (hors && hors.has(d.row.index)) {
+        d.cell.styles.fillColor = [255, 236, 205];   // fond orange très clair
+        d.cell.styles.textColor = [160, 90, 0];      // texte orange foncé
+        d.cell.styles.fontStyle = 'bold';
+      }
+    }
   });
   if (extra && extra.body.length) {
     let y2 = p.lastAutoTable.finalY + 9; if (y2 > 262) { p.addPage(); y2 = 20; }
@@ -815,19 +911,54 @@ function pdfDoc(title, period, head, body, summary, grey, extra) {
 }
 function pdfMonth() {
   const t = sum(byMonth(Y, M)), ps = paySummary(Y), pi = payInfo(Y, M), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
-  const lines = dayLines(pre, x => [x.date, wd(x.date), fmtH(x.hours), fmtP(x.rate), fmtP(inc(x))], o => [o.date, wd(o.date), OFFLBL[o.type], '-', 'Non compté']);
+
+  // jours travaillés du mois, triés par date
+  const worked = mine().filter(x => x.date.startsWith(pre)).sort((a, b) => a.date.localeCompare(b.date));
+  // jours off (férié / vacances / absence) du mois, triés par date
+  const offs = offsIn(pre);
+
+  // fusion chronologique des deux listes
+  const merged = [
+    ...worked.map(s => ({ d: s.date, s })),
+    ...offs.map(o => ({ d: o.date, o }))
+  ].sort((a, b) => a.d.localeCompare(b.d));
+
+  const body = [], grey = new Set(), hors = new Set();
+
+  merged.forEach((x, i) => {
+    if (x.o) {
+      // jour non compté : gris / italique
+      body.push([x.o.date, wd(x.o.date), OFFLBL[x.o.type], '-', 'Non compté']);
+      grey.add(i);
+    } else {
+      const s = x.s;
+      body.push([s.date, wd(s.date), fmtH(s.hours), fmtP(s.rate), fmtP(inc(s))]);
+      if (horsPlan(s)) hors.add(i);                    // hors emploi du temps : jour non prévu ou heures différentes (rien si l'emploi du temps n'est pas défini)
+    }
+  });
+
+  body.push(['Total', '', fmtH(t.h), '', fmtP(t.i)]);
+
+  const oublies = gapDays(db.current, pre + '-01', minDate(pre + '-' + pad(dim(Y, M)), addDays(isoToday(), -1)));
   pdfDoc('Rapport mensuel', `${MOIS[M]} ${Y}`, ['Date', 'Jour', 'Heures', 'Taux', 'Revenu (DH)'],
-    [...lines.map(x => x.r), ['Total', '', fmtH(t.h), '', fmtP(t.i)]], [
+    body,
+    [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
       ['Jours travaillés', String(t.d || '-')],
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
+      ['Jours hors emploi du temps', !hasPlan() ? 'Emploi du temps non défini' : hors.size ? hors.size + ' jour(s) (fond orange)' : 'Aucun'],
+      ...(hasPlan() ? [['Jours prévus non saisis', oublies.length ? oublies.length + ' jour(s) : ' + oublies.slice(0, 6).map(d => frDate(d.date).slice(0, 5)).join(', ') + (oublies.length > 6 ? '...' : '') : 'Aucun']] : []),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
       ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
       [`Reste à encaisser (année ${Y})`, money(ps.due)],
       [`Mois payés (${Y})`, listMois(ps.paid)],
-      [`Mois non payés (${Y})`, listMois(ps.unpaid)]],
-    new Set(lines.map((x, i) => x.off ? i : -1))).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
+      [`Mois non payés (${Y})`, listMois(ps.unpaid)]
+    ],
+    grey,      // jours non comptés (gris)
+    null,      // pas de tableau extra
+    hors       // jours hors emploi du temps (orange)
+  ).save(`rapport-${sl()}-${MOIS[M]}-${Y}.pdf`);
 }
 function pdfYear() {
   const t = monthTotals(Y), tot = sum(mine().filter(x => yearOf(x) === Y)), ps = paySummary(Y), stY = offStat(offsIn(String(Y)));
@@ -838,6 +969,7 @@ function pdfYear() {
       ['Heures travaillées', tot.h ? fmtH(tot.h) + ' h' : '-'],
       ['Jours travaillés', String(tot.d || '-')],
       ...offSummary(stY).map(([a, b]) => [a, String(b)]),
+      ...(hasPlan() ? [['Jours hors emploi du temps', String(mine().filter(x => yearOf(x) === Y && horsPlan(x)).length)], ['Jours prévus non saisis', String(gapDays(db.current, Y + '-01-01', minDate(Y + '-12-31', addDays(isoToday(), -1))).length)]] : []),
       ['Déjà encaissé', money(ps.enc)],
       ['Reste à encaisser', money(ps.due)],
       ['Mois payés', listMois(ps.paid)],
@@ -861,10 +993,12 @@ applyTheme();
 initMeta(); // état de départ de la synchro (avant toute modification)
 render();
 document.addEventListener('focusout', () => { if (pendingRender) setTimeout(() => { if (pendingRender && !typing()) { pendingRender = false; render(); } }, 300); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) autoSync(); }); // retour dans l'app
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { autoSync(); checkReminder(); } }); // retour dans l'app
 window.addEventListener('online', () => { lastTry = 0; autoSync(); });                          // retour d'internet
-setInterval(() => { if (!document.hidden) autoSync(); }, 60000);                               // vérification toutes les minutes
+setInterval(() => { if (!document.hidden) autoSync(); }, 60000);                               // synchro : vérification toutes les minutes
+setInterval(checkReminder, 300000);                                                            // rappel des jours oubliés : vérification toutes les 5 minutes
 if (gh.sync) { lastTry = Date.now(); syncNow(true); }
+checkReminder();
 
 /* ---------- PWA : enregistrement du service worker ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
