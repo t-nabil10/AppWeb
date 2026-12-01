@@ -823,6 +823,7 @@ const offSummary = st => [['Jours non travaillés (non comptés)', st.n ? `${st.
 const hasPlan = sc => Object.values((sc || sch()).sched || {}).some(h => +h > 0);
 const horsPlan = x => hasPlan() && (!planOf(x.date) || Math.abs(x.hours - planOf(x.date)) > 0.001); // travaillé hors emploi du temps : jour non prévu ou heures différentes
 const minDate = (a, b) => (a < b ? a : b);
+const inPlan = o => !hasPlan() || planOf(o.date) > 0; // jour non compté qui tombe un jour prévu à l'emploi du temps
 const isoToday = () => { const d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
 const addDays = (dt, n) => { const d = new Date(dt + 'T00:00:00'); d.setDate(d.getDate() + n); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
 // Jours prévus à l'emploi du temps mais jamais saisis (ni séance, ni férié/vacances/absence), entre from et to ; rien avant la 1re saisie de l'école
@@ -834,10 +835,10 @@ function gapDays(sid, from, to) {
   for (let d = first > from ? first : from; d <= to; d = addDays(d, 1)) { const h = +(sc.sched || {})[wdi(d)] || 0; if (h > 0 && !have.has(d)) out.push({ date: d, h }); }
   return out;
 }
-const dayLines = (prefix, rs, ro) => [...mine().filter(x => x.date.startsWith(prefix)).map(x => ({ d: x.date, r: rs(x), hors: horsPlan(x) })), ...offsIn(prefix).map(o => ({ d: o.date, off: true, r: ro(o) }))].sort((a, b) => a.d.localeCompare(b.d));
+const dayLines = (prefix, rs, ro, keepOff = () => true) => [...mine().filter(x => x.date.startsWith(prefix)).map(x => ({ d: x.date, r: rs(x), hors: horsPlan(x) })), ...offsIn(prefix).filter(keepOff).map(o => ({ d: o.date, off: true, r: ro(o) }))].sort((a, b) => a.d.localeCompare(b.d));
 async function xlsMonth() {
   const t = sum(byMonth(Y, M)), pre = `${Y}-${pad(M + 1)}`, st = offStat(offsIn(pre));
-  const lines = dayLines(pre, x => [x.date, wd(x.date), horsPlan(x) ? 'Travaillé — hors emploi du temps' : 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', '']);
+  const lines = dayLines(pre, x => [x.date, wd(x.date), horsPlan(x) ? 'Travaillé — hors emploi du temps' : 'Travaillé', x.hours, x.rate, inc(x), x.notes], o => [o.date, wd(o.date), `${OFFLBL[o.type]} — non compté`, '', '', '', ''], inPlan);
   const rows = [['Date', 'Jour', 'Statut', 'Heures', 'Taux (DH)', 'Revenu (DH)', 'Notes'], ...lines.map(x => x.r), ['Total', '', '', dash(t.h), '', dash(t.i), ''], [], ...offSummary(st).map(([a, b]) => [a, '', '', b]),
     ['Jours hors emploi du temps', '', '', lines.filter(x => x.hors).length], ['Jours prévus non saisis', '', '', gapDays(db.current, pre + '-01', minDate(pre + '-' + pad(dim(Y, M)), addDays(isoToday(), -1))).length]];
   const ti = lines.length + 1, file = `rapport-${sl()}-${MOIS[M]}-${Y}.xlsx`;
@@ -915,7 +916,7 @@ function pdfMonth() {
   // jours travaillés du mois, triés par date
   const worked = mine().filter(x => x.date.startsWith(pre)).sort((a, b) => a.date.localeCompare(b.date));
   // jours off (férié / vacances / absence) du mois, triés par date
-  const offs = offsIn(pre);
+  const offs = offsIn(pre).filter(inPlan);   // Détail : seulement les jours non comptés prévus à l'emploi du temps
 
   // fusion chronologique des deux listes
   const merged = [
@@ -944,16 +945,13 @@ function pdfMonth() {
     body,
     [
       ['Heures travaillées', t.h ? fmtH(t.h) + ' h' : '-'],
-      ['Jours travaillés', String(t.d || '-')],
       ...offSummary(st).map(([a, b]) => [a, String(b)]),
       ['Jours hors emploi du temps', !hasPlan() ? 'Emploi du temps non défini' : hors.size ? hors.size + ' jour(s) (fond orange)' : 'Aucun'],
       ...(hasPlan() ? [['Jours prévus non saisis', oublies.length ? oublies.length + ' jour(s) : ' + oublies.slice(0, 6).map(d => frDate(d.date).slice(0, 5)).join(', ') + (oublies.length > 6 ? '...' : '') : 'Aucun']] : []),
       ['Revenu du mois', money(t.i)],
       [`Paiement de ${MOIS[M]}`, pi ? `Payé le ${frDate(pi.date)} — ${money(pi.amount)}` : t.i ? 'Non payé' : '-'],
-      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))],
-      [`Reste à encaisser (année ${Y})`, money(ps.due)],
-      [`Mois payés (${Y})`, listMois(ps.paid)],
-      [`Mois non payés (${Y})`, listMois(ps.unpaid)]
+      ['Reste à encaisser (ce mois)', money(Math.max(0, t.i - paidOf(Y, M)))]
+
     ],
     grey,      // jours non comptés (gris)
     null,      // pas de tableau extra
