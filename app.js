@@ -564,7 +564,6 @@ function parseCSV(text) {
   text = text.replace(/^\uFEFF/, '');
   const first = text.split(/\r?\n/, 1)[0] || '', cnt = c => first.split(c).length - 1;
   const delim = [';', '\t', ','].map(c => [c, cnt(c)]).sort((a, b) => b[1] - a[1])[0][0], rows = []; let row = [], cell = '', q = false;
-  let lastErr = null;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
@@ -839,7 +838,7 @@ async function syncNow(silent) {
   if (navigator.onLine === false) return setSync('offline');
   syncBusy = true; setSync('sync');
   try {
-    let done = false, changed = false;
+    let done = false, changed = false, lastErr = null;
     const view = () => JSON.stringify([db.schools, db.sessions, db.off, db.pay]);
     for (let i = 0; i < 3 && !done; i++) {
       const cur = useSb() ? await sbGet() : await ghApi('GET', null, SYNC_FILE);
@@ -850,7 +849,7 @@ async function syncNow(silent) {
       const snap = snapshot();
       if (remote && canonS(snap) === canonS(remote)) { done = true; break; } // rien à envoyer
       try { if (useSb()) await sbPut(snap, cur); else await ghApi('PUT', { message: 'sync ' + new Date().toISOString(), content: enc(snap), sha: cur ? cur.sha : undefined }, SYNC_FILE); done = true; }
-      catch (e) { if (e.status === 409 || e.status === 422) { lastErr = e; continue; } throw e; }
+      catch (e) { if (e.status === 409 || e.status === 422) { lastErr = e; continue; } throw e; } // un autre appareil a écrit entre-temps : on refusionne
     }
     if (!done) throw Object.assign(new Error('conflit : ' + (lastErr ? lastErr.message : '?')), { status: 409 });
     syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
