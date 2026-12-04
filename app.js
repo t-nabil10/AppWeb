@@ -256,15 +256,6 @@ function backup() {
     <div class="col-12 d-flex gap-2 flex-wrap align-items-center"><small class="text-muted">Supprimer les sauvegardes de plus de :</small>
     <button class="btn btn-sm btn-outline-danger" onclick="ghClean(30)">30 jours</button><button class="btn btn-sm btn-outline-danger" onclick="ghClean(60)">60 jours</button><button class="btn btn-sm btn-outline-danger" onclick="ghClean(90)">90 jours</button></div></div>
     <small class="text-muted d-block mt-2">Chaque envoi crée un nouveau fichier daté ; les anciennes sauvegardes ne sont jamais écrasées. Utilisez un dépôt <b>privé</b> et un jeton à portée limitée à ce dépôt (Contents : lecture/écriture). Le jeton reste sur cet appareil et n'est jamais inclus dans la sauvegarde.</small></div></div>
-    <div class="col-12"><div class="cardx"><h6><i class="fa-solid fa-bolt"></i> Synchronisation Supabase</h6><div class="row g-2">
-    <div class="col-md-6"><input id="sbu" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" class="form-control" placeholder="URL du projet (https://xxxx.supabase.co)" value="${esc(sb.url)}" onchange="sbCfg()"></div>
-    <div class="col-md-6"><input id="sbk" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" type="password" class="form-control" placeholder="Clé « anon » (publique)" value="${esc(sb.key)}" onchange="sbCfg()"></div>
-    <div class="col-md-5"><input id="sbe" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" class="form-control" placeholder="E-mail du compte" value="${esc(sb.email)}" onchange="sbCfg()"></div>
-    <div class="col-md-4"><input id="sbp" type="password" autocomplete="current-password" class="form-control" placeholder="Mot de passe (non enregistré)"></div>
-    <div class="col-md-3 d-flex gap-2"><button class="btn btn-tq" onclick="sbLogin()">Se connecter</button>${sb.refresh ? '<button class="btn btn-outline-danger" onclick="sbLogout()">Déconnexion</button>' : ''}</div>
-    <div class="col-12"><label class="fw-semibold"><input type="checkbox" id="sbs" ${sb.sync ? 'checked' : ''} onchange="sbCfg()"> Synchronisation automatique via Supabase</label>
-    <button class="btn btn-sm btn-tq ms-2" onclick="sbCfg();syncNow()">Synchroniser maintenant</button> <button class="btn btn-sm btn-outline-danger ms-2" onclick="sbRestore()"><i class="fa-solid fa-cloud-arrow-down"></i> Restaurer depuis le cloud</button> <small class="text-muted ms-2">${sb.refresh ? 'Connecté : ' + esc(sb.email || '') : 'Non connecté'}</small>
-    <small class="text-muted d-block mt-1">Si cette case est cochée, Supabase remplace la synchronisation GitHub (la sauvegarde GitHub datée reste utilisable). Mêmes identifiants sur chaque appareil. Vos données déjà présentes sont fusionnées, jamais écrasées.</small></div></div></div></div>
     <div class="col-12"><div class="cardx"><h6 class="text-danger">Zone dangereuse</h6><button class="btn btn-outline-danger" onclick="wipe()">Effacer toutes les données</button></div></div></div>`;
 }
 /* Enregistre un fichier : feuille de partage sur iPhone/iPad (le téléchargement direct n'y marche pas), téléchargement classique ailleurs */
@@ -335,12 +326,11 @@ async function ghApi(method, body, sub = '') {
 }
 /* Chaque envoi manuel crée un NOUVEAU fichier daté : les anciennes sauvegardes restent intactes.
    L'envoi automatique crée au plus un fichier par jour (mis à jour dans la journée). */
-const DEV = (() => { try { let d = localStorage.getItem('suiviHeuresDev'); if (!d) { d = Math.random().toString(36).slice(2, 6); localStorage.setItem('suiviHeuresDev', d); } return d; } catch (e) { return 'x'; } })(); // identifiant de l'appareil : évite que PC et téléphone écrasent la même sauvegarde
 async function ghPush(silent) {
   try {
     if (!db.sessions.length) { if (silent || !confirm('Aucune séance sur cet appareil : la sauvegarde sera vide et pourrait apparaître comme la plus récente. Continuer ?')) return; }
     const d = new Date(), day = iso(d.getFullYear(), d.getMonth(), d.getDate());
-    const name = silent ? `sauvegarde-${day}-${DEV}.json` : `sauvegarde-${day}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${DEV}.json`;
+    const name = silent ? `sauvegarde-${day}.json` : `sauvegarde-${day}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.json`;
     const cur = silent ? await ghApi('GET', null, '/' + name) : null;
     await ghApi('PUT', { message: 'Sauvegarde ' + name, content: btoa(unescape(encodeURIComponent(JSON.stringify(db, null, 2)))), sha: cur ? cur.sha : undefined }, '/' + name);
     gh.synced = true; localStorage.setItem(GHK, JSON.stringify(gh));
@@ -674,7 +664,7 @@ function setPay(on) {
    Fusion : pour chaque élément, la modification la plus récente gagne ; les suppressions sont propagées.
    Hors ligne : tout reste sur l'appareil et part au retour d'internet. */
 const SYNC_FILE = '/sync/data.json', SMK = 'suiviHeuresSyncMeta';
-let lastSyncErr = '', smeta = null, syncTimer, syncBusy = false, syncAgain = false, syncState = 'idle', pendingRender = false, lastTry = 0, syncLast = +localStorage.getItem('suiviHeuresLastSync') || 0;
+let smeta = null, syncTimer, syncBusy = false, syncAgain = false, syncState = 'idle', pendingRender = false, lastTry = 0, syncLast = +localStorage.getItem('suiviHeuresLastSync') || 0;
 const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const enc = o => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
 const dec = c => JSON.parse(decodeURIComponent(escape(atob(c.replace(/\n/g, '')))));
@@ -753,82 +743,16 @@ function mergeSync(r) {
   records().forEach((rec, k) => { smeta.sig[k] = rec.sig; smeta.u[k] = out.has(k) ? out.get(k).u : 0; });
   saveMeta();
 }
-/* ---------- Synchronisation Supabase (alternative à GitHub) ----------
-   Même logique de fusion que ci-dessus ; seul le « stockage distant » change : une ligne par utilisateur (table sync_state, voir supabase.sql).
-   Connexion e-mail + mot de passe (Supabase Auth) ; la sécurité repose sur la RLS : chaque utilisateur ne voit que sa ligne.
-   La clé « anon » est publique par conception ; le mot de passe n'est jamais enregistré, seulement la session. */
-const SBK = 'suiviHeuresSB'; // stocké à part : jamais inclus dans la sauvegarde JSON
-let sb = (() => { try { return JSON.parse(localStorage.getItem(SBK)) || {}; } catch (e) { return {}; } })();
-const sbSave = () => { try { localStorage.setItem(SBK, JSON.stringify(sb)); } catch (e) {} };
-const sbReady = () => !!(sb.url && sb.key);
-const useSb = () => !!(sb.sync && sbReady());
-const syncOn = () => useSb() || !!gh.sync;
-const canSync = () => useSb() ? !!sb.refresh : !!(gh.sync && gh.owner && gh.repo && gh.token);
-function sbCfg() {
-  const was = sb.sync;
-  sb = { ...sb, url: $('#sbu').value.trim().replace(/\/+$/, ''), key: $('#sbk').value.replace(/\s+/g, ''), email: $('#sbe').value.trim(), sync: $('#sbs').checked };
-  sbSave();
-  if (sb.sync && !was) syncNow(); else if (!sb.sync) setSync('idle');
-}
-const sbErr = async (r, fallback) => { let m = ''; try { const j = await r.json(); m = j.error_description || j.msg || j.message || j.error || ''; } catch (e) {} return Object.assign(new Error(m || fallback + ' (' + r.status + ')'), { status: r.status }); };
-function sbSession(j) { sb.access = j.access_token; sb.refresh = j.refresh_token; sb.exp = Date.now() + (j.expires_in || 3600) * 1000; sbSave(); }
-async function sbLogin() {
-  try {
-    sbCfg();
-    const pw = $('#sbp').value;
-    if (!sbReady() || !sb.email || !pw) return toast('Remplissez l\'URL, la clé, l\'e-mail et le mot de passe');
-    const r = await fetch(sb.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: sb.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: sb.email, password: pw }) });
-    if (!r.ok) throw await sbErr(r, 'connexion refusée');
-    sbSession(await r.json()); $('#sbp').value = '';
-    toast('Connecté à Supabase'); render(); if (sb.sync) syncNow();
-  } catch (e) { toast('Supabase : ' + (e.status ? e.message : 'pas de connexion')); }
-}
-function sbLogout() { sb.access = sb.refresh = ''; sb.exp = 0; sbSave(); setSync('idle'); render(); toast('Déconnecté de Supabase'); }
-async function sbToken() {
-  if (!sb.refresh) throw Object.assign(new Error('non connecté à Supabase'), { status: 401 });
-  if (sb.access && sb.exp - 60000 > Date.now()) return sb.access;
-  const r = await fetch(sb.url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: sb.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sb.refresh }) });
-  if (!r.ok) { if (r.status >= 400 && r.status < 500) { sb.access = sb.refresh = ''; sbSave(); } throw await sbErr(r, 'session expirée, reconnectez-vous'); }
-  sbSession(await r.json()); return sb.access;
-}
-async function sbRest(method, query, body, prefer) {
-  const h = { apikey: sb.key, Authorization: 'Bearer ' + await sbToken(), 'Content-Type': 'application/json' };
-  if (prefer) h.Prefer = prefer;
-  const r = await fetch(sb.url + '/rest/v1/sync_state' + query, { method, cache: 'no-store', headers: h, body: body ? JSON.stringify(body) : undefined });
-  if (!r.ok) throw await sbErr(r, 'erreur');
-  return method === 'GET' || (prefer && prefer.includes('return=representation')) ? r.json() : null;
-}
-async function sbGet() { const a = await sbRest('GET', '?select=data,version&limit=1'); return a[0] ? { data: a[0].data, version: a[0].version } : null; }
-async function sbPut(snap, cur) { // upsert : crée la ligne ou la met à jour (les données sont déjà fusionnées juste avant)
-  const v = cur ? (Number(cur.version) || 0) + 1 : 1;
-  const a = await sbRest('POST', '?on_conflict=user_id', { data: snap, version: v, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=representation');
-  if (!a || !a.length) throw Object.assign(new Error('écriture refusée (aucune ligne modifiée)'), { status: 409 });
-}
-async function sbRestore() { // remplace les données de CET appareil par celles du cloud (au lieu de fusionner)
-  if (!sbReady() || !sb.refresh) return toast('Connectez-vous à Supabase (e-mail + mot de passe)');
-  if (!confirm('Remplacer TOUTES les données de cet appareil par celles du cloud ?\n(Faites d\'abord une sauvegarde JSON si vous avez un doute.)')) return;
-  try {
-    const cur = await sbGet();
-    if (!cur || !cur.data) return toast('Rien à restaurer : le cloud est vide');
-    const id = uid();
-    db.schools = [{ id, name: 'Mon École', rate: 100, notes: '' }]; db.sessions = []; db.off = []; db.pay = {}; db.current = id;
-    resetMeta();
-    mergeSync(cur.data);
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
-    lastSyncErr = ''; syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
-    setSync('ok'); render(); toast('Données restaurées depuis le cloud');
-  } catch (e) { toast('Restauration : ' + (e.status ? e.message : 'pas de connexion')); }
-}
 function syncInfo() {
-  if (!syncOn()) return 'Désactivée';
-  return ({ sync: 'Synchronisation…', pending: 'Modifications en attente…', offline: 'Hors ligne : envoi dès le retour d\'internet', error: 'Échec : ' + (lastSyncErr || 'nouvel essai automatique') }[syncState])
+  if (!gh.sync) return 'Désactivée';
+  return ({ sync: 'Synchronisation…', pending: 'Modifications en attente…', offline: 'Hors ligne : envoi dès le retour d\'internet', error: 'Échec, nouvel essai automatique' }[syncState])
     || (syncLast ? 'Dernière synchro à ' + hhmm(syncLast) : 'Pas encore synchronisé');
 }
 function setSync(st) {
   syncState = st;
   const info = $('#syncInfo'); if (info) info.textContent = syncInfo();
   let b = $('#syncBadge');
-  if (!syncOn()) { if (b) b.style.display = 'none'; return; }
+  if (!gh.sync) { if (b) b.style.display = 'none'; return; }
   if (!b) {
     const bar = $('.topbar'); if (!bar) return;
     b = document.createElement('span'); b.id = 'syncBadge'; b.style.cursor = 'pointer'; b.onclick = () => syncNow();
@@ -840,42 +764,42 @@ function setSync(st) {
   b.innerHTML = `<i class="fa-solid ${m[0]}"></i> <span class="d-none d-sm-inline">${m[2]}</span>`;
 }
 function scheduleSync(delay = 2500) {
-  if (!canSync()) return;
+  if (!gh.sync || !gh.token) return;
   clearTimeout(syncTimer); setSync(navigator.onLine === false ? 'offline' : 'pending');
   syncTimer = setTimeout(() => syncNow(true), delay);
 }
 const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#view').contains(a)); };
 function softRender() { if (typing()) pendingRender = true; else render(); } // ne coupe pas une saisie en cours
 async function syncNow(silent) {
-  if (!canSync()) { if (!silent) toast(useSb() ? 'Connectez-vous à Supabase (e-mail + mot de passe)' : 'Cochez la synchronisation et remplissez les identifiants GitHub'); return; }
+  if (!gh.sync || !gh.owner || !gh.repo || !gh.token) { if (!silent) toast('Cochez la synchronisation et remplissez les identifiants GitHub'); return; }
   if (syncBusy) { syncAgain = true; return; }
   clearTimeout(syncTimer);
   if (navigator.onLine === false) return setSync('offline');
   syncBusy = true; setSync('sync');
   try {
-    let done = false, changed = false, lastErr = null;
+    let done = false, changed = false;
     const view = () => JSON.stringify([db.schools, db.sessions, db.off, db.pay]);
     for (let i = 0; i < 3 && !done; i++) {
-      const cur = useSb() ? await sbGet() : await ghApi('GET', null, SYNC_FILE);
+      const cur = await ghApi('GET', null, SYNC_FILE);
       let remote = null;
-      if (cur) { if (useSb()) remote = cur.data; else { if (!cur.content) throw new Error('fichier de synchronisation trop volumineux'); remote = dec(cur.content); } }
+      if (cur) { if (!cur.content) throw new Error('fichier de synchronisation trop volumineux'); remote = dec(cur.content); }
       if (remote) { const before = view(); mergeSync(remote); if (view() !== before) { changed = true; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} } }
       initMeta();
       const snap = snapshot();
       if (remote && canonS(snap) === canonS(remote)) { done = true; break; } // rien à envoyer
-      try { if (useSb()) await sbPut(snap, cur); else await ghApi('PUT', { message: 'sync ' + new Date().toISOString(), content: enc(snap), sha: cur ? cur.sha : undefined }, SYNC_FILE); done = true; }
-      catch (e) { if (e.status === 409 || e.status === 422) { lastErr = e; continue; } throw e; } // un autre appareil a écrit entre-temps : on refusionne
+      try { await ghApi('PUT', { message: 'sync ' + new Date().toISOString(), content: enc(snap), sha: cur ? cur.sha : undefined }, SYNC_FILE); done = true; }
+      catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; } // un autre appareil a écrit entre-temps : on refusionne
     }
-    if (!done) throw Object.assign(new Error('conflit : ' + (lastErr ? lastErr.message : '?')), { status: 409 });
-    lastSyncErr = ''; syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
+    if (!done) throw Object.assign(new Error('conflit, nouvel essai plus tard'), { status: 409 });
+    syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
     setSync('ok'); if (changed) softRender();
     if (!silent) toast('Synchronisation terminée');
   } catch (e) {
-    lastSyncErr = e.message || ''; setSync(e.status ? 'error' : 'offline'); console.warn('Synchro', e);
+    setSync(e.status ? 'error' : 'offline'); console.warn('Synchro', e);
     if (!silent) toast('Synchronisation : ' + (e.status ? e.message : 'pas de connexion'));
   } finally { syncBusy = false; if (syncAgain) { syncAgain = false; scheduleSync(1000); } }
 }
-const autoSync = () => { if (syncOn() && Date.now() - lastTry > 10000) { lastTry = Date.now(); syncNow(true); } };
+const autoSync = () => { if (gh.sync && Date.now() - lastTry > 10000) { lastTry = Date.now(); syncNow(true); } };
 
 /* ---------- Graphiques ---------- */
 function drawCharts() {
@@ -1071,7 +995,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { au
 window.addEventListener('online', () => { lastTry = 0; autoSync(); });                          // retour d'internet
 setInterval(() => { if (!document.hidden) autoSync(); }, 60000);                               // synchro : vérification toutes les minutes
 setInterval(checkReminder, 300000);                                                            // rappel des jours oubliés : vérification toutes les 5 minutes
-if (syncOn()) { lastTry = Date.now(); syncNow(true); }
+if (gh.sync) { lastTry = Date.now(); syncNow(true); }
 checkReminder();
 
 /* ---------- PWA : enregistrement du service worker ---------- */
