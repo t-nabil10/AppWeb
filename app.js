@@ -263,7 +263,7 @@ function backup() {
     <div class="col-md-4"><input id="sbp" type="password" autocomplete="current-password" class="form-control" placeholder="Mot de passe (non enregistré)"></div>
     <div class="col-md-3 d-flex gap-2"><button class="btn btn-tq" onclick="sbLogin()">Se connecter</button>${sb.refresh ? '<button class="btn btn-outline-danger" onclick="sbLogout()">Déconnexion</button>' : ''}</div>
     <div class="col-12"><label class="fw-semibold"><input type="checkbox" id="sbs" ${sb.sync ? 'checked' : ''} onchange="sbCfg()"> Synchronisation automatique via Supabase</label>
-    <button class="btn btn-sm btn-tq ms-2" onclick="sbCfg();syncNow()">Synchroniser maintenant</button> <small class="text-muted ms-2">${sb.refresh ? 'Connecté : ' + esc(sb.email || '') : 'Non connecté'}</small>
+    <button class="btn btn-sm btn-tq ms-2" onclick="sbCfg();syncNow()">Synchroniser maintenant</button> <button class="btn btn-sm btn-outline-danger ms-2" onclick="sbRestore()"><i class="fa-solid fa-cloud-arrow-down"></i> Restaurer depuis le cloud</button> <small class="text-muted ms-2">${sb.refresh ? 'Connecté : ' + esc(sb.email || '') : 'Non connecté'}</small>
     <small class="text-muted d-block mt-1">Si cette case est cochée, Supabase remplace la synchronisation GitHub (la sauvegarde GitHub datée reste utilisable). Mêmes identifiants sur chaque appareil. Vos données déjà présentes sont fusionnées, jamais écrasées.</small></div></div></div></div>
     <div class="col-12"><div class="cardx"><h6 class="text-danger">Zone dangereuse</h6><button class="btn btn-outline-danger" onclick="wipe()">Effacer toutes les données</button></div></div></div>`;
 }
@@ -803,6 +803,21 @@ async function sbPut(snap, cur) { // upsert : crée la ligne ou la met à jour (
   const v = cur ? (Number(cur.version) || 0) + 1 : 1;
   const a = await sbRest('POST', '?on_conflict=user_id', { data: snap, version: v, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=representation');
   if (!a || !a.length) throw Object.assign(new Error('écriture refusée (aucune ligne modifiée)'), { status: 409 });
+}
+async function sbRestore() { // remplace les données de CET appareil par celles du cloud (au lieu de fusionner)
+  if (!sbReady() || !sb.refresh) return toast('Connectez-vous à Supabase (e-mail + mot de passe)');
+  if (!confirm('Remplacer TOUTES les données de cet appareil par celles du cloud ?\n(Faites d\'abord une sauvegarde JSON si vous avez un doute.)')) return;
+  try {
+    const cur = await sbGet();
+    if (!cur || !cur.data) return toast('Rien à restaurer : le cloud est vide');
+    const id = uid();
+    db.schools = [{ id, name: 'Mon École', rate: 100, notes: '' }]; db.sessions = []; db.off = []; db.pay = {}; db.current = id;
+    resetMeta();
+    mergeSync(cur.data);
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    lastSyncErr = ''; syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
+    setSync('ok'); render(); toast('Données restaurées depuis le cloud');
+  } catch (e) { toast('Restauration : ' + (e.status ? e.message : 'pas de connexion')); }
 }
 function syncInfo() {
   if (!syncOn()) return 'Désactivée';
