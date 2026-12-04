@@ -674,7 +674,7 @@ function setPay(on) {
    Fusion : pour chaque élément, la modification la plus récente gagne ; les suppressions sont propagées.
    Hors ligne : tout reste sur l'appareil et part au retour d'internet. */
 const SYNC_FILE = '/sync/data.json', SMK = 'suiviHeuresSyncMeta';
-let smeta = null, syncTimer, syncBusy = false, syncAgain = false, syncState = 'idle', pendingRender = false, lastTry = 0, syncLast = +localStorage.getItem('suiviHeuresLastSync') || 0;
+let lastSyncErr = '', smeta = null, syncTimer, syncBusy = false, syncAgain = false, syncState = 'idle', pendingRender = false, lastTry = 0, syncLast = +localStorage.getItem('suiviHeuresLastSync') || 0;
 const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const enc = o => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
 const dec = c => JSON.parse(decodeURIComponent(escape(atob(c.replace(/\n/g, '')))));
@@ -806,7 +806,7 @@ async function sbPut(snap, cur) { // upsert : crée la ligne ou la met à jour (
 }
 function syncInfo() {
   if (!syncOn()) return 'Désactivée';
-  return ({ sync: 'Synchronisation…', pending: 'Modifications en attente…', offline: 'Hors ligne : envoi dès le retour d\'internet', error: 'Échec, nouvel essai automatique' }[syncState])
+  return ({ sync: 'Synchronisation…', pending: 'Modifications en attente…', offline: 'Hors ligne : envoi dès le retour d\'internet', error: 'Échec : ' + (lastSyncErr || 'nouvel essai automatique') }[syncState])
     || (syncLast ? 'Dernière synchro à ' + hhmm(syncLast) : 'Pas encore synchronisé');
 }
 function setSync(st) {
@@ -852,11 +852,11 @@ async function syncNow(silent) {
       catch (e) { if (e.status === 409 || e.status === 422) { lastErr = e; continue; } throw e; } // un autre appareil a écrit entre-temps : on refusionne
     }
     if (!done) throw Object.assign(new Error('conflit : ' + (lastErr ? lastErr.message : '?')), { status: 409 });
-    syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
+    lastSyncErr = ''; syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast);
     setSync('ok'); if (changed) softRender();
     if (!silent) toast('Synchronisation terminée');
   } catch (e) {
-    setSync(e.status ? 'error' : 'offline'); console.warn('Synchro', e);
+    lastSyncErr = e.message || ''; setSync(e.status ? 'error' : 'offline'); console.warn('Synchro', e);
     if (!silent) toast('Synchronisation : ' + (e.status ? e.message : 'pas de connexion'));
   } finally { syncBusy = false; if (syncAgain) { syncAgain = false; scheduleSync(1000); } }
 }
