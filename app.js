@@ -795,15 +795,14 @@ async function sbRest(method, query, body, prefer) {
   if (prefer) h.Prefer = prefer;
   const r = await fetch(sb.url + '/rest/v1/sync_state' + query, { method, cache: 'no-store', headers: h, body: body ? JSON.stringify(body) : undefined });
   if (!r.ok) throw await sbErr(r, 'erreur');
-  return method === 'GET' || prefer === 'return=representation' ? r.json() : null;
+  return method === 'GET' || (prefer && prefer.includes('return=representation')) ? r.json() : null;
 }
 async function sbGet() { const a = await sbRest('GET', '?select=data,version&limit=1'); return a[0] ? { data: a[0].data, version: a[0].version } : null; }
-async function sbPut(snap, cur) { // concurrence optimiste : n'écrit que si personne n'a écrit entre-temps (équivalent du « sha » GitHub)
-  if (!cur) { await sbRest('POST', '', { data: snap }); return; } // 1re écriture ; si un autre appareil l'a déjà faite : erreur 409 → on refusionne
-  const a = await sbRest('PATCH', '?version=eq.' + cur.version, { data: snap, version: cur.version + 1, updated_at: new Date().toISOString() }, 'return=representation');
-  if (!a.length) throw Object.assign(new Error('conflit'), { status: 409 });
+async function sbPut(snap, cur) { // upsert : crée la ligne ou la met à jour (les données sont déjà fusionnées juste avant)
+  const v = cur ? (Number(cur.version) || 0) + 1 : 1;
+  const a = await sbRest('POST', '?on_conflict=user_id', { data: snap, version: v, updated_at: new Date().toISOString() }, 'resolution=merge-duplicates,return=representation');
+  if (!a || !a.length) throw Object.assign(new Error('écriture refusée (aucune ligne modifiée)'), { status: 409 });
 }
-
 function syncInfo() {
   if (!syncOn()) return 'Désactivée';
   return ({ sync: 'Synchronisation…', pending: 'Modifications en attente…', offline: 'Hors ligne : envoi dès le retour d\'internet', error: 'Échec, nouvel essai automatique' }[syncState])
