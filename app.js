@@ -335,11 +335,12 @@ async function ghApi(method, body, sub = '') {
 }
 /* Chaque envoi manuel crée un NOUVEAU fichier daté : les anciennes sauvegardes restent intactes.
    L'envoi automatique crée au plus un fichier par jour (mis à jour dans la journée). */
+const DEV = (() => { try { let d = localStorage.getItem('suiviHeuresDev'); if (!d) { d = Math.random().toString(36).slice(2, 6); localStorage.setItem('suiviHeuresDev', d); } return d; } catch (e) { return 'x'; } })(); // identifiant de l'appareil : évite que PC et téléphone écrasent la même sauvegarde
 async function ghPush(silent) {
   try {
     if (!db.sessions.length) { if (silent || !confirm('Aucune séance sur cet appareil : la sauvegarde sera vide et pourrait apparaître comme la plus récente. Continuer ?')) return; }
     const d = new Date(), day = iso(d.getFullYear(), d.getMonth(), d.getDate());
-    const name = silent ? `sauvegarde-${day}.json` : `sauvegarde-${day}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.json`;
+    const name = silent ? `sauvegarde-${day}-${DEV}.json` : `sauvegarde-${day}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${DEV}.json`;
     const cur = silent ? await ghApi('GET', null, '/' + name) : null;
     await ghApi('PUT', { message: 'Sauvegarde ' + name, content: btoa(unescape(encodeURIComponent(JSON.stringify(db, null, 2)))), sha: cur ? cur.sha : undefined }, '/' + name);
     gh.synced = true; localStorage.setItem(GHK, JSON.stringify(gh));
