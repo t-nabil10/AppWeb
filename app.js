@@ -1010,7 +1010,7 @@ const sl = () => sch().name.replace(/[^\w\u00C0-\u017F]+/g, '-'); // nom d'écol
 function xlsSave(wb, name) { saveBlob(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name); }
 const dash = n => n ? n : '-';
 // Jours non travaillés (fériés / vacances / absences) : jamais comptés dans les heures ni le revenu
-const offsIn = prefix => db.off.filter(o => o.school === db.current && o.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date)); // prefix : 'AAAA' ou 'AAAA-MM'
+const offsIn = prefix => db.off.filter(o => o.school === db.current && o.date.startsWith(prefix) && inPlan(o)).sort((a, b) => a.date.localeCompare(b.date)); // prefix : 'AAAA' ou 'AAAA-MM' ; un jour férié/absence/vacances tombant un jour NON prévu à l'emploi du temps n'est pas compté (ex. un dimanche sans cours)
 const offStat = l => ({ ferie: l.filter(o => o.type === 'ferie').length, vacances: l.filter(o => o.type === 'vacances').length, absent: l.filter(o => o.type === 'absent').length, n: l.length });
 const offTxt = st => [st.ferie && `${st.ferie} férié(s)`, st.vacances && `${st.vacances} vacances`, st.absent && `${st.absent} absence(s)`].filter(Boolean).join(', ');
 const offCell = prefix => { const st = offStat(offsIn(prefix)); return st.n ? offTxt(st) : '-'; };
