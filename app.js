@@ -259,6 +259,7 @@ function backup() {
     <div class="col-12"><div class="cardx"><h6><i class="fa-solid fa-bolt"></i> Synchronisation Supabase</h6><div class="row g-2">
     <div class="col-md-6"><input id="sbu" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" class="form-control" placeholder="URL du projet (https://xxxx.supabase.co)" value="${esc(sb.url)}" onchange="sbCfg()"></div>
     <div class="col-md-6"><input id="sbk" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" type="password" class="form-control" placeholder="Clé « anon » (publique)" value="${esc(sb.key)}" onchange="sbCfg()"></div>
+    <div class="col-md-4"><input id="sbt" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" class="form-control" placeholder="Table (par défaut : sync_state)" value="${esc(sb.table || '')}" onchange="sbCfg()"></div>
     <div class="col-md-5"><input id="sbe" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" class="form-control" placeholder="E-mail du compte" value="${esc(sb.email)}" onchange="sbCfg()"></div>
     <div class="col-md-4"><input id="sbp" type="password" autocomplete="current-password" class="form-control" placeholder="Mot de passe (non enregistré)"></div>
     <div class="col-md-3 d-flex gap-2"><button class="btn btn-tq" onclick="sbLogin()">Se connecter</button>${sb.refresh ? '<button class="btn btn-outline-danger" onclick="sbLogout()">Déconnexion</button>' : ''}</div>
@@ -760,6 +761,8 @@ const SBK = 'suiviHeuresSB'; // stocké à part : jamais inclus dans la sauvegar
 let sb = (() => { try { return JSON.parse(localStorage.getItem(SBK)) || {}; } catch (e) { return {}; } })();
 const sbSave = () => { try { localStorage.setItem(SBK, JSON.stringify(sb)); } catch (e) {} };
 const sbReady = () => !!(sb.url && sb.key);
+const sbTable = () => /^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(sb.table || '') ? sb.table : 'sync_state'; // une table par application : deux applications ne s'écrasent jamais
+const hashS = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + t.length; };
 const useSb = () => !!(sb.sync && sbReady());
 const ghOn = () => !!(gh.sync && gh.owner && gh.repo && gh.token);   // GitHub prêt à synchroniser
 const sbOn = () => !!(sb.sync && sbReady() && sb.refresh);            // Supabase prêt à synchroniser (connecté)
@@ -767,7 +770,7 @@ const syncOn = () => !!gh.sync || useSb();                            // au moin
 const canSync = () => ghOn() || sbOn();
 function sbCfg() {
   const was = sb.sync;
-  sb = { ...sb, url: $('#sbu').value.trim().replace(/\/+$/, ''), key: $('#sbk').value.replace(/\s+/g, ''), email: $('#sbe').value.trim(), sync: $('#sbs').checked };
+  sb = { ...sb, url: $('#sbu').value.trim().replace(/\/+$/, ''), key: $('#sbk').value.replace(/\s+/g, ''), email: $('#sbe').value.trim(), table: ($('#sbt') ? $('#sbt').value.trim() : sb.table) || '', sync: $('#sbs').checked };
   sbSave();
   if (sb.sync && !was) syncNow(); else if (!sb.sync) setSync('idle');
 }
@@ -795,15 +798,29 @@ async function sbToken() {
 async function sbRest(method, query, body, prefer) {
   const h = { apikey: sb.key, Authorization: 'Bearer ' + await sbToken(), 'Content-Type': 'application/json' };
   if (prefer) h.Prefer = prefer;
-  const r = await fetch(sb.url + '/rest/v1/sync_state' + query, { method, cache: 'no-store', headers: h, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(sb.url + '/rest/v1/' + sbTable() + query, { method, cache: 'no-store', headers: h, body: body ? JSON.stringify(body) : undefined });
   if (!r.ok) throw await sbErr(r, 'erreur');
   return method === 'GET' || prefer === 'return=representation' ? r.json() : null;
 }
-async function sbGet() { const a = await sbRest('GET', '?select=data,version&limit=1'); return a[0] ? { data: a[0].data, version: a[0].version } : null; }
-async function sbPut(snap, cur) { // concurrence optimiste : n'écrit que si personne n'a écrit entre-temps (équivalent du « sha » GitHub)
-  if (!cur) { await sbRest('POST', '', { data: snap }); return; } // 1re écriture ; si un autre appareil l'a déjà faite : erreur 409 → on refusionne
+/* Un service worker ou un cache intermédiaire peut renvoyer une ancienne réponse GET (version périmée → faux conflits). Chaque lecture a donc une URL unique : filtre toujours vrai avec un identifiant aléatoire. */
+const sbBust = () => '&user_id=neq.' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16); }));
+async function sbGet() { const a = await sbRest('GET', '?select=data,version&limit=1' + sbBust()); return a[0] ? { data: a[0].data, version: a[0].version } : null; }
+async function sbVer() { const a = await sbRest('GET', '?select=version&limit=1' + sbBust()); return a[0] ? a[0].version : null; } // quelques octets seulement
+const sbFail = (m) => Object.assign(new Error(m), { status: 403 }); // status défini : affiché comme erreur Supabase (pas « pas de connexion ») et non rejoué
+async function sbPut(snap, cur) { // concurrence optimiste : n'écrit que si personne n'a écrit entre-temps (équivalent du « sha » GitHub). Renvoie la nouvelle version.
+  if (!cur) {
+    try { await sbRest('POST', '', { data: snap }); return 1; }
+    catch (e) {
+      if (e.status !== 409) throw e;
+      if (await sbVer() == null) throw sbFail('Supabase : une ligne existe déjà mais ce compte ne peut pas la lire (policy « select » manquante ?). Relancez le fichier SQL dans Supabase');
+      throw Object.assign(new Error('conflit'), { status: 409 }); // vrai conflit : un autre appareil vient de créer la ligne
+    }
+  }
   const a = await sbRest('PATCH', '?version=eq.' + cur.version, { data: snap, version: cur.version + 1, updated_at: new Date().toISOString() }, 'return=representation');
-  if (!a.length) throw Object.assign(new Error('conflit'), { status: 409 });
+  if (a.length) return cur.version + 1;
+  const sv = await sbVer();
+  if (sv === cur.version) throw sbFail('Supabase : écriture refusée alors que la version n\'a pas changé (policy « update » manquante ?). Relancez le fichier SQL dans Supabase');
+  throw Object.assign(new Error('conflit'), { status: 409, sv }); // vrai conflit : la version a changé entre-temps
 }
 
 function syncInfo() {
@@ -834,22 +851,26 @@ function scheduleSync(delay = 2500) {
 const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#view').contains(a)); };
 function softRender() { if (typing()) pendingRender = true; else render(); } // ne coupe pas une saisie en cours
 /* Fusion + envoi vers UN stockage distant (GitHub ou Supabase). Renvoie true si les données locales ont changé. */
-async function syncBackend(kind) {
+async function syncBackend(kind, quick) {
   const isSb = kind === 'sb';
-  let done = false, changed = false;
+  let done = false, changed = false, ver = null, lastSv = null;
   const view = () => JSON.stringify([db.schools, db.sessions, db.off, db.pay]);
+  // Supabase, synchro automatique : si la version distante n'a pas bougé et qu'on n'a rien changé, on s'arrête (aucun téléchargement)
+  if (isSb && quick && sb.ver != null && sb.h) { initMeta(); const v = await sbVer(); if (v != null && v === sb.ver && hashS(canonS(snapshot())) === sb.h) return false; }
   for (let i = 0; i < 3 && !done; i++) {
     const cur = isSb ? await sbGet() : await ghApi('GET', null, SYNC_FILE);
     let remote = null;
+    if (isSb) ver = cur ? cur.version : null;
     if (cur) { if (isSb) remote = cur.data; else { if (!cur.content) throw new Error('fichier de synchronisation trop volumineux'); remote = dec(cur.content); } }
     if (remote) { const before = view(); mergeSync(remote); if (view() !== before) { changed = true; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} } }
     initMeta();
     const snap = snapshot();
     if (remote && canonS(snap) === canonS(remote)) { done = true; break; } // rien à envoyer
-    try { if (isSb) await sbPut(snap, cur); else await ghApi('PUT', { message: 'sync ' + new Date().toISOString(), content: enc(snap), sha: cur ? cur.sha : undefined }, SYNC_FILE); done = true; }
-    catch (e) { if (e.status === 409 || e.status === 422) continue; throw e; } // un autre appareil a écrit entre-temps : on refusionne
+    try { if (isSb) ver = await sbPut(snap, cur); else await ghApi('PUT', { message: 'sync ' + new Date().toISOString(), content: enc(snap), sha: cur ? cur.sha : undefined }, SYNC_FILE); done = true; }
+    catch (e) { if (e.status === 409 || e.status === 422) { if (e.sv != null) lastSv = e.sv; continue; } throw e; } // un autre appareil a écrit entre-temps : on refusionne
   }
-  if (!done) throw Object.assign(new Error('conflit, nouvel essai plus tard'), { status: 409 });
+  if (!done) throw Object.assign(new Error(isSb ? 'conflit de version persistant' + (lastSv != null ? ' (serveur : ' + lastSv + ')' : '') + '. Fermez l\'application sur les autres appareils/onglets, mettez la page à jour puis réessayez' : 'conflit, nouvel essai plus tard'), { status: 409 });
+  if (isSb) { initMeta(); sb.ver = ver; sb.h = hashS(canonS(snapshot())); sbSave(); }
   return changed;
 }
 async function syncNow(silent) {
@@ -865,7 +886,7 @@ async function syncNow(silent) {
       let again = false;
       for (const k of kinds) {
         if (errs.some(e => e.k === k)) continue; // ce stockage a échoué : on ne réessaie pas dans cette synchro
-        try { const c = await syncBackend(k); if (pass === 0) ok++; if (c) { changed = true; again = true; } }
+        try { const c = await syncBackend(k, silent); if (pass === 0) ok++; if (c) { changed = true; again = true; } }
         catch (e) { errs.push({ k, e }); console.warn('Synchro ' + names[k], e); }
       }
       if (!again) break;
