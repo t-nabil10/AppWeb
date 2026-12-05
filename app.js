@@ -256,16 +256,13 @@ function backup() {
     <div class="col-12 d-flex gap-2 flex-wrap align-items-center"><small class="text-muted">Supprimer les sauvegardes de plus de :</small>
     <button class="btn btn-sm btn-outline-danger" onclick="ghClean(30)">30 jours</button><button class="btn btn-sm btn-outline-danger" onclick="ghClean(60)">60 jours</button><button class="btn btn-sm btn-outline-danger" onclick="ghClean(90)">90 jours</button></div></div>
     <small class="text-muted d-block mt-2">Chaque envoi crée un nouveau fichier daté ; les anciennes sauvegardes ne sont jamais écrasées. Utilisez un dépôt <b>privé</b> et un jeton à portée limitée à ce dépôt (Contents : lecture/écriture). Le jeton reste sur cet appareil et n'est jamais inclus dans la sauvegarde.</small></div></div>
-    <div class="col-12"><div class="cardx"><h6><i class="fa-solid fa-bolt"></i> Synchronisation Supabase</h6><div class="row g-2">
-    <div class="col-md-6"><input id="sbu" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" class="form-control" placeholder="URL du projet (https://xxxx.supabase.co)" value="${esc(sb.url)}" onchange="sbCfg()"></div>
-    <div class="col-md-6"><input id="sbk" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" type="password" class="form-control" placeholder="Clé « anon » (publique)" value="${esc(sb.key)}" onchange="sbCfg()"></div>
-    <div class="col-md-4"><input id="sbt" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" class="form-control" placeholder="Table (par défaut : sync_state)" value="${esc(sb.table || '')}" onchange="sbCfg()"></div>
-    <div class="col-md-5"><input id="sbe" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" class="form-control" placeholder="E-mail du compte" value="${esc(sb.email)}" onchange="sbCfg()"></div>
-    <div class="col-md-4"><input id="sbp" type="password" autocomplete="current-password" class="form-control" placeholder="Mot de passe (non enregistré)"></div>
+    <div class="col-12"><div class="cardx"><h6><i class="fa-solid fa-cloud"></i> Connexion et synchronisation</h6><div class="row g-2 align-items-end">
+    <div class="col-md-5"><label class="form-label">Adresse e-mail</label><input id="sbe" type="email" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" class="form-control" placeholder="Votre adresse e-mail" value="${esc(sb.email || '')}" onchange="sbCfg()"></div>
+    <div class="col-md-4"><label class="form-label">Mot de passe</label><input id="sbp" type="password" autocomplete="current-password" class="form-control" placeholder="Votre mot de passe"></div>
     <div class="col-md-3 d-flex gap-2"><button class="btn btn-tq" onclick="sbLogin()">Se connecter</button>${sb.refresh ? '<button class="btn btn-outline-danger" onclick="sbLogout()">Déconnexion</button>' : ''}</div>
-    <div class="col-12"><label class="fw-semibold"><input type="checkbox" id="sbs" ${sb.sync ? 'checked' : ''} onchange="sbCfg()"> Synchronisation automatique via Supabase</label>
+    <div class="col-12"><label class="fw-semibold"><input type="checkbox" id="sbs" ${sb.sync ? 'checked' : ''} onchange="sbCfg()"> Synchronisation automatique entre mes appareils</label>
     <button class="btn btn-sm btn-tq ms-2" onclick="sbCfg();syncNow()">Synchroniser maintenant</button> <small class="text-muted ms-2">${sb.refresh ? 'Connecté : ' + esc(sb.email || '') : 'Non connecté'}</small> <small class="text-muted ms-2" id="rtst">${rtLabel()}</small>
-    <small class="text-muted d-block mt-1">Cette synchronisation peut être active en même temps que celle de GitHub : les deux stockages sont alors tenus à jour et gardent les mêmes données. Mêmes identifiants sur chaque appareil. Vos données déjà présentes sont fusionnées, jamais écrasées.</small></div></div></div></div>
+    <small class="text-muted d-block mt-1">Utilisez le même compte e-mail sur tous vos appareils. Vos données locales et distantes sont fusionnées, sans écraser les séances existantes.</small></div></div></div></div>
     <div class="col-12"><div class="cardx"><h6 class="text-danger">Zone dangereuse</h6><button class="btn btn-outline-danger" onclick="wipe()">Effacer toutes les données</button></div></div></div>`;
 }
 /* Enregistre un fichier : feuille de partage sur iPhone/iPad (le téléchargement direct n'y marche pas), téléchargement classique ailleurs */
@@ -758,8 +755,13 @@ function mergeSync(r) {
    Connexion e-mail + mot de passe (Supabase Auth) ; la sécurité repose sur la RLS : chaque utilisateur ne voit que sa ligne.
    La clé « anon » est publique par conception ; le mot de passe n'est jamais enregistré, seulement la session. */
 const SBK = 'suiviHeuresSB'; // stocké à part : jamais inclus dans la sauvegarde JSON
+// Configuration du projet intégrée : l'utilisateur n'a plus à saisir URL, clé ou nom de table.
+const SB_URL = 'https://xziuvncznegzmlavgprs.supabase.co';
+const SB_PUBLIC_KEY = 'sb_publishable_EHXpGaTevQPvl_Fz8jQe4A_dl6UHnm0';
 let sb = (() => { try { return JSON.parse(localStorage.getItem(SBK)) || {}; } catch (e) { return {}; } })();
-const sbSave = () => { try { localStorage.setItem(SBK, JSON.stringify(sb)); } catch (e) {} };
+sb.url = SB_URL; sb.key = SB_PUBLIC_KEY; sb.table = 'sync_state';
+if (typeof sb.sync !== 'boolean') sb.sync = true;
+const sbSave = () => { sb.url = SB_URL; sb.key = SB_PUBLIC_KEY; sb.table = 'sync_state'; try { localStorage.setItem(SBK, JSON.stringify(sb)); } catch (e) {} };
 let rtLastW = -1; // dernière version écrite par CET appareil (pour ignorer l'écho de nos propres écritures)
 const sbReady = () => !!(sb.url && sb.key);
 const sbTable = () => /^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(sb.table || '') ? sb.table : 'sync_state'; // une table par application : deux applications ne s'écrasent jamais
@@ -771,7 +773,9 @@ const syncOn = () => !!gh.sync || useSb();                            // au moin
 const canSync = () => ghOn() || sbOn();
 function sbCfg() {
   const was = sb.sync;
-  sb = { ...sb, url: $('#sbu').value.trim().replace(/\/+$/, ''), key: $('#sbk').value.replace(/\s+/g, ''), email: $('#sbe').value.trim(), table: ($('#sbt') ? $('#sbt').value.trim() : sb.table) || '', sync: $('#sbs').checked };
+  const emailInput = document.getElementById('sbe');
+  const syncInput = document.getElementById('sbs');
+  sb = { ...sb, url: SB_URL, key: SB_PUBLIC_KEY, email: emailInput ? emailInput.value.trim() : (sb.email || ''), table: 'sync_state', sync: syncInput ? syncInput.checked : sb.sync };
   sbSave();
   if (sb.sync && !was) { syncNow(); rtConnect(); } else if (!sb.sync) { setSync('idle'); rtStop(); }
 }
@@ -781,7 +785,7 @@ async function sbLogin() {
   try {
     sbCfg();
     const pw = $('#sbp').value;
-    if (!sbReady() || !sb.email || !pw) return toast('Remplissez l\'URL, la clé, l\'e-mail et le mot de passe');
+    if (!sbReady() || !sb.email || !pw) return toast('Saisissez votre e-mail et votre mot de passe');
     const r = await fetch(sb.url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: sb.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: sb.email, password: pw }) });
     if (!r.ok) throw await sbErr(r, 'connexion refusée');
     sbSession(await r.json()); $('#sbp').value = '';
