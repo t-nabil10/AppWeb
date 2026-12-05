@@ -655,14 +655,45 @@ function todayCard() {
 const payKey = (y, m) => `${db.current}|${y}-${pad(m + 1)}`;
 const paidOf = (y, m) => { const p = db.pay[payKey(y, m)]; return p && p.paid ? +p.amount : 0; };
 const due = y => monthTotals(y).reduce((a, t, m) => a + Math.max(0, t.i - paidOf(y, m)), 0); // reste à encaisser
-function setPay(on) {
+// Fenêtre « Marquer comme payé » : montant + date choisie dans le calendrier du téléphone/navigateur (plus de saisie manuelle AAAA-MM-JJ)
+function askPay(amount, dateISO, title) {
+  return new Promise(res => {
+    const el = document.createElement('div');
+    el.className = 'modal fade'; el.tabIndex = -1;
+    el.innerHTML = `<div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+      <div class="modal-header"><h6 class="modal-title m-0">${esc(title)}</h6></div>
+      <div class="modal-body">
+        <label class="form-label fw-semibold" for="payAmt">Montant reçu (DH)</label>
+        <input id="payAmt" type="number" inputmode="decimal" min="0" step="0.01" class="form-control mb-3" value="${esc(String(amount))}">
+        <label class="form-label fw-semibold" for="payDate">Date de réception</label>
+        <input id="payDate" type="date" class="form-control" value="${esc(dateISO)}">
+        <div id="payErr" class="text-danger small mt-2" style="display:none"></div></div>
+      <div class="modal-footer m-0">
+        <button type="button" class="btn btn-outline-secondary" data-a="cancel">Annuler</button>
+        <button type="button" class="btn btn-tq" data-a="ok">Enregistrer</button></div></div></div>`;
+    document.body.appendChild(el);
+    const m = new bootstrap.Modal(el, { backdrop: 'static', keyboard: false }), q = i => el.querySelector(i);
+    let ans = null;
+    const submit = () => {
+      const amt = parseFloat(String(q('#payAmt').value).replace(',', '.')), date = q('#payDate').value, err = q('#payErr');
+      const msg = !(amt >= 0) ? 'Montant invalide.' : !/^\d{4}-\d{2}-\d{2}$/.test(date) ? 'Choisissez une date.' : '';
+      if (msg) { err.textContent = msg; err.style.display = ''; return; }
+      ans = { amount: amt, date }; m.hide();
+    };
+    el.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; if (b.dataset.a === 'ok') submit(); else m.hide(); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    el.addEventListener('shown.bs.modal', () => { const i = q('#payAmt'); i.focus(); i.select(); });
+    el.addEventListener('hidden.bs.modal', () => { el.remove(); res(ans); });
+    m.show();
+  });
+}
+async function setPay(on) {
   const k = payKey(Y, M);
   if (!on) { delete db.pay[k]; save(); return render(); }
-  const t = sum(byMonth(Y, M)), amount = parseFloat(prompt('Montant reçu (DH) :', t.i));
-  if (!(amount >= 0)) return;
-  const date = prompt('Date de réception (AAAA-MM-JJ) :', iso(now.getFullYear(), now.getMonth(), now.getDate()));
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return toast('Date invalide');
-  db.pay[k] = { paid: true, date, amount }; save(); render(); toast('Paiement enregistré');
+  const t = sum(byMonth(Y, M));
+  const r = await askPay(t.i, iso(now.getFullYear(), now.getMonth(), now.getDate()), 'Paiement de ' + MOIS[M] + ' ' + Y + ' — ' + sch().name);
+  if (!r) return;
+  db.pay[k] = { paid: true, date: r.date, amount: r.amount }; save(); render(); toast('Paiement enregistré');
 }
 
 /* ---------- Synchronisation entre appareils (fichier partagé sur GitHub) ----------
