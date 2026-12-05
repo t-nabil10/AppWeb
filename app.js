@@ -308,7 +308,7 @@ function mergeData(d) {
   if (!db.schools.some(s => s.id === db.current)) db.current = db.schools[0].id;
   if (!mine().length) { const s = db.schools.find(x => db.sessions.some(y => y.school === x.id)); if (s) db.current = s.id; } // affiche l'école qui contient des données
   save(); render();
-  toast(`${add} ajoutée(s), ${upd} remplacée(s), ${same} déjà présente(s) à l'identique, ${diff.length - upd} conservée(s), ${bad} invalide(s)`, 8000);
+  toast(`✅ Restauration effectuée : ${add} ajoutée(s), ${upd} remplacée(s), ${same} déjà présente(s) à l'identique, ${diff.length - upd} conservée(s), ${bad} invalide(s)`, 8000);
 }
 function importJSON(f) {
   if (!f) return; const r = new FileReader();
@@ -934,6 +934,7 @@ async function syncNow(silent, only) {
   if (navigator.onLine === false) return setSync('offline');
   syncBusy = true; setSync('sync');
   const kinds = [ghOn() && 'gh', sbOn() && 'sb'].filter(Boolean).filter(k => !only || k === only), names = { gh: 'GitHub', sb: 'Supabase' }, errs = []; let changed = false, ok = 0;
+  const cnt = () => ({ s: db.sessions.length, e: db.schools.length, o: db.off.length, p: Object.keys(db.pay).length }), c0 = cnt();
   try {
     // si l'un des deux stockages apporte du nouveau, on repasse sur l'autre pour qu'ils restent identiques
     for (let pass = 0; pass < (kinds.length > 1 ? 2 : 1); pass++) {
@@ -946,12 +947,17 @@ async function syncNow(silent, only) {
       if (!again) break;
     }
     if (ok) { syncLast = Date.now(); localStorage.setItem('suiviHeuresLastSync', syncLast); }
-    if (changed) softRender();
+    if (changed) {
+      softRender();
+      const c1 = cnt(), src = kinds.map(k => names[k]).join(' + '), d = c1.s - c0.s;
+      if (!c0.s && !c0.o && !c0.p) { if (c1.s || c1.o || c1.p) toast(`✅ Restauration effectuée depuis ${src} : ${c1.s} séance(s), ${c1.e} école(s)`, 7000); } // appareil vide : les données viennent d'être récupérées (rien à signaler si seules les écoles par défaut ont été alignées)
+      else toast('🔄 Données mises à jour depuis un autre appareil (' + src + ')' + (d ? ' : ' + (d > 0 ? '+' : '') + d + ' séance(s)' : ''), 4000);
+    }
     if (errs.length) {
       const net = errs.every(x => !x.e.status);
       setSync(net ? 'offline' : 'error');
       if (!silent) toast('Synchronisation : ' + errs.map(x => names[x.k] + ' → ' + (x.e.status ? x.e.message : 'pas de connexion')).join(' ; '), 6000);
-    } else { setSync('ok'); if (!silent) toast('Synchronisation terminée (' + kinds.map(k => names[k]).join(' + ') + ')'); }
+    } else { setSync('ok'); if (!silent && !changed) toast('Synchronisation terminée (' + kinds.map(k => names[k]).join(' + ') + ')'); }
   } finally { syncBusy = false; if (syncAgain) { syncAgain = false; scheduleSync(1000); } }
 }
 const autoSync = () => { if (syncOn() && Date.now() - lastTry > 10000) { lastTry = Date.now(); syncNow(true); } };
